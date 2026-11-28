@@ -1,0 +1,182 @@
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { EmptyState } from '../components/EmptyState'
+import { PageHeader } from '../components/PageHeader'
+import { applications, mdmProviders, users, workspaces } from '../data/mockData'
+import { deviceRecords, updateDeviceRecord, writeDeviceAudit } from '../data/deviceStore'
+import type { AuditAction } from '../types'
+import { DeviceBadges, StateBadge } from './mdmShared'
+import { formatAdminTime, PAGE_REFERENCE_TIME, scopedDevices, useScope } from './mdmUtils'
+
+type Decision = 'Approve' | 'Reject' | 'Request remediation' | 'Suspend'
+
+const mask = (value: string) => value ? `${value.slice(0, 3)}••••${value.slice(-3)}` : 'Not reported'
+
+export function ApprovalsPage() {
+  const { tenantId, workspaceId } = useScope()
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [decision, setDecision] = useState<Decision | ''>('')
+  const [reason, setReason] = useState('')
+  const [expiry, setExpiry] = useState('')
+  const [scope, setScope] = useState('workspace')
+  const [applicationId, setApplicationId] = useState('')
+  const [handledIds, setHandledIds] = useState<string[]>([])
+  const [, setRevision] = useState(0)
+  const queue = scopedDevices(deviceRecords, tenantId, workspaceId)
+    .filter((device) => device.approval_state === 'pending' && !handledIds.includes(device.device_id))
+  const selectedDevice = queue.find((device) => device.device_id === selectedId) ?? queue[0]
+  const provider = mdmProviders.find((item) => item.name === selectedDevice?.provider)
+  const requestedBy = selectedDevice?.assigned_user_id
+    ? users.find((user) => user.id === selectedDevice.assigned_user_id)?.name ?? 'Unknown user'
+    : 'Unassigned'
+  const deviceWorkspace = workspaces.find((item) => item.id === selectedDevice?.workspace_id)
+  const duplicateValues = selectedDevice ? selectedDevice.identifiers.filter((identifier) =>
+    deviceRecords.some((other) => other.device_id !== selectedDevice.device_id && other.tenant_id === tenantId &&
+      other.identifiers.some((candidate) => candidate.value && candidate.value === identifier.value)),
+  ) : []
+  const staleSignals = selectedDevice ? Object.entries(selectedDevice.last_used_signals)
+    .filter(([, signal]) => signal.freshness === 'stale') : []
+  const possibleCorrelationWarnings = selectedDevice?.identifiers.filter((identifier) => identifier.confidence === 'low') ?? []
+  const createdTime = selectedDevice ? new Date(selectedDevice.created_at).getTime() : 0
+  const ageDays = selectedDevice ? Math.max(0, Math.floor((PAGE_REFERENCE_TIME - createdTime) / 86_400_000)) : 0
+
+  const startDecision = (selected: Decision) => {
+    setDecision(selected)
+    setReason('')
+    setExpiry('')
+    setScope('workspace')
+    setApplicationId('')
+  }
+  const submit = () => {
+    if (!selectedDevice || !decision || !reason.trim()) return
+    const before = { approval_state: selectedDevice.approval_state, lifecycle_state: selectedDevice.lifecycle_state }
+    let changes: Parameters<typeof updateDeviceRecord>[2]
+    let action: AuditAction
+    if (decision === 'Approve') {
+      changes = {
+        approval_state: 'approved',
+        ...(selectedDevice.lifecycle_state === 'pending' ? { lifecycle_state: 'active' } : {}),
+      }
+      action = 'device.approve'
+    } else if (decision === 'Reject') {
+      changes = { approval_state: 'rejected' }
+      action = 'device.reject'
+    } else if (decision === 'Request remediation') {
+      changes = { lifecycle_state: 'quarantined' }
+      action = 'device.request_remediation'
+    } else {
+      changes = { lifecycle_state: 'suspended' }
+      action = 'device.suspend'
+    }
+    const updatedDevice = updateDeviceRecord(selectedDevice.device_id, tenantId, changes)
+    if (!updatedDevice) return
+    const selectedScope = scope === 'application' && applicationId ? 'application' : scope
+    writeDeviceAudit({
+      device: updatedDevice,
+      action,
+      reason,
+      before,
+      after: { approval_state: updatedDevice.approval_state, lifecycle_state: updatedDevice.lifecycle_state },
+      metadata: {
+        decision,
+        expiry: expiry || null,
+        scope: selectedScope,
+        application_id: selectedScope === 'application' ? applicationId : null,
+        policy_version: 'Not available in mock data',
+      },
+    })
+    setHandledIds((current) => [...current, selectedDevice.device_id])
+    setSelectedId(null)
+    setDecision('')
+    setReason('')
+    setRevision((value) => value + 1)
+  }
+
+  return (
+    <>
+      <PageHeader title="Approvals" actionLabel="Review next" onAction={() => selectedDevice && setSelectedId(selectedDevice.device_id)} />
+      {queue.length ? <div className="approval-layout">
+        <aside className="approval-list" aria-label="Pending device approvals">
+          {queue.map((device) => {
+            const age = Math.max(0, Math.floor((PAGE_REFERENCE_TIME - new Date(device.created_at).getTime()) / 86_400_000))
+            return <button type="button" key={device.device_id} className={selectedDevice?.device_id === device.device_id ? 'approval-item active' : 'approval-item'} onClick={() => setSelectedId(device.device_id)}>
+              <div><strong>{device.name}</strong><small>{age} days · {device.OS.platform} · {device.provider}</small></div>
+              <StateBadge value="pending" />
+            </button>
+          })}
+        </aside>
+        {selectedDevice && <section className="content-card approval-detail">
+          <div className="approval-heading">
+            <div><h2>{selectedDevice.name}</h2><p>{selectedDevice.device_id} · waiting {ageDays} days</p></div>
+            <Link className="secondary-button" to={`/devices/${selectedDevice.device_id}`}>Open device</Link>
+          </div>
+          <div className="approval-badges"><DeviceBadges device={selectedDevice} /><StateBadge value={selectedDevice.lifecycle_state} /></div>
+
+          <h3>Queue information</h3>
+          <div className="info-grid approval-evidence">
+            <div><span>Request age</span><strong>{ageDays} days · created {formatAdminTime(selectedDevice.created_at)}</strong></div>
+            <div><span>Requesting user</span><strong>{requestedBy}</strong></div>
+            <div><span>Workspace</span><strong>{deviceWorkspace?.name ?? 'Unknown'}</strong></div>
+            <div><span>Platform</span><strong>{selectedDevice.OS.platform}</strong></div>
+            <div><span>MDM enrollment state</span><strong>{selectedDevice.lifecycle_state}</strong></div>
+            <div><span>Provider integration</span><strong>{provider ? provider.status : 'Unavailable'}</strong></div>
+          </div>
+
+          <h3>Device evidence</h3>
+          <div className="info-grid approval-evidence">
+            <div><span>Device UUID</span><strong>{selectedDevice.device_id}</strong></div>
+            <div><span>Provider device ID</span><strong>{selectedDevice.provider_device_id}</strong></div>
+            <div><span>Device name</span><strong>{selectedDevice.name}</strong></div>
+            <div><span>Operating system</span><strong>{selectedDevice.OS.name} {selectedDevice.OS.version} · build {selectedDevice.OS.build}</strong></div>
+            <div><span>Ownership</span><strong>{selectedDevice.ownership}</strong></div>
+            <div><span>Assigned user</span><strong>{requestedBy}</strong></div>
+            <div><span>Enrollment source</span><strong>{selectedDevice.provider}</strong></div>
+          </div>
+          <div className="identifier-list approval-identifiers">
+            {selectedDevice.identifiers.map((identifier) => <article key={identifier.id}>
+              <div><strong>{identifier.type.toUpperCase()}</strong><span>{mask(identifier.value)}</span></div>
+              <small>{identifier.source} · {identifier.current ? 'Current' : 'Historical'} · first {formatAdminTime(identifier.first_seen)} · last {formatAdminTime(identifier.last_seen)}</small>
+            </article>)}
+          </div>
+
+          <h3>Security posture</h3>
+          <div className="security-warnings">
+            {selectedDevice.compliance_state === 'noncompliant' && <p className="warning-message">Policy failure: device is non-compliant.</p>}
+            {selectedDevice.compliance_state === 'warning' && <p className="warning-message">Risk indicator: compliance is in warning state.</p>}
+            {staleSignals.length > 0 && <p className="warning-message">Stale data: {staleSignals.map(([name]) => name.replaceAll('_', ' ')).join(', ')}.</p>}
+            {duplicateValues.length > 0 && <p className="warning-message">Duplicate identifiers: {duplicateValues.map((identifier) => identifier.type).join(', ')} match another device.</p>}
+            {possibleCorrelationWarnings.length > 0 && <p className="warning-message">Correlation warning: low-confidence identifier match.</p>}
+            {!staleSignals.length && !duplicateValues.length && !possibleCorrelationWarnings.length && selectedDevice.compliance_state === 'compliant' && <p className="muted-copy">No duplicate, stale-data, or policy-failure warnings identified in available evidence.</p>}
+          </div>
+
+          <div className="decision-actions">
+            {(['Approve', 'Reject', 'Request remediation', 'Suspend'] as const).map((label) => (
+              <button type="button" className={label === 'Approve' ? 'primary-button' : 'secondary-button'} key={label} onClick={() => startDecision(label)}>{label}</button>
+            ))}
+          </div>
+        </section>}
+      </div> : <div className="content-card"><EmptyState title="No approvals waiting" description="New device requests in the active tenant and workspace will appear here." /></div>}
+
+      {decision && selectedDevice && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setDecision('')}>
+        <div className="modal" role="dialog" aria-modal="true" aria-labelledby="decision-title">
+          <h2 id="decision-title">{decision}</h2>
+          <p>Decision for {selectedDevice.name}. The state change and reason will be added to the audit log.</p>
+          <label><span>Reason</span><textarea value={reason} onChange={(event) => setReason(event.target.value)} required /></label>
+          <label><span>Optional expiry</span><input type="datetime-local" value={expiry} onChange={(event) => setExpiry(event.target.value)} /></label>
+          <label><span>Scope</span><select value={scope} onChange={(event) => setScope(event.target.value)}>
+            <option value="workspace">Workspace: {deviceWorkspace?.name ?? 'Current workspace'}</option>
+            <option value="device">Selected device</option>
+            <option value="application">Application</option>
+          </select></label>
+          {scope === 'application' && <label><span>Application</span><select value={applicationId} onChange={(event) => setApplicationId(event.target.value)}>
+            <option value="">Select an application</option>{applications.map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}
+          </select></label>}
+          <div className="modal-actions">
+            <button type="button" onClick={() => setDecision('')}>Cancel</button>
+            <button className="primary-button" type="button" disabled={!reason.trim() || (scope === 'application' && !applicationId)} onClick={submit}>Confirm decision</button>
+          </div>
+        </div>
+      </div>}
+    </>
+  )
+}

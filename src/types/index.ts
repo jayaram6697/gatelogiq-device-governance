@@ -51,7 +51,7 @@ export type Os = {
 }
 
 export type Ownership = 'company' | 'personal' | 'shared' | 'unknown'
-export type LifecycleState = 'active' | 'pending' | 'retired' | 'quarantined' | 'lost' | 'stolen'
+export type LifecycleState = 'active' | 'pending' | 'suspended' | 'retired' | 'quarantined' | 'lost' | 'stolen'
 export type ApprovalState = 'approved' | 'pending' | 'rejected' | 'revoked'
 export type ComplianceState = 'compliant' | 'warning' | 'noncompliant' | 'unknown'
 export type ActivityClass = 'Active Today' | 'Recently Active' | 'Inactive' | 'Dormant' | 'Never Used' | 'Unknown'
@@ -294,6 +294,11 @@ export type AuditAction =
   | 'device.reveal_identifier'
   | 'device.approve'
   | 'device.reject'
+  | 'device.request_remediation'
+  | 'device.suspend'
+  | 'device.revoke'
+  | 'device.bulk_suspend'
+  | 'device.bulk_revoke'
   | 'device.retire'
   | 'device.quarantine'
   | 'device.command'

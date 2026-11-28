@@ -70,22 +70,22 @@ export const defaultActivityThresholds: ActivityThresholds = {
   activeTodayDays: 1,
   recentlyActiveDays: 7,
   inactiveDays: 30,
-  dormantDays: 90,
+  dormantDays: 30,
   staleSourceDays: 14,
 }
 
 export function classifyActivity(signals: LastUsedSignal[] | null | undefined, thresholds: ActivityThresholds = defaultActivityThresholds): ActivityClass {
-  if (!signals?.length) return 'Never Used'
+  if (!signals?.length) return 'Unknown'
   const knownDates = signals
     .map((signal) => signal.last_used_at ? new Date(signal.last_used_at) : null)
     .filter((date): date is Date => Boolean(date) && !Number.isNaN(date?.getTime()))
-  if (!knownDates.length) return 'Never Used'
+  if (!knownDates.length) return signals.some((signal) => signal.freshness === 'fresh') ? 'Never Used' : 'Unknown'
 
   const latest = new Date(Math.max(...knownDates.map((date) => date.getTime())))
   const ageDays = Math.max(0, (Date.now() - latest.getTime()) / 86_400_000)
   if (ageDays > thresholds.dormantDays) return 'Dormant'
-  if (ageDays > thresholds.inactiveDays) return 'Inactive'
-  if (ageDays > thresholds.recentlyActiveDays) return 'Recently Active'
+  if (ageDays > thresholds.recentlyActiveDays && ageDays <= thresholds.inactiveDays) return 'Inactive'
+  if (ageDays > thresholds.activeTodayDays && ageDays <= thresholds.recentlyActiveDays) return 'Recently Active'
   if (ageDays <= thresholds.activeTodayDays) return 'Active Today'
   return 'Unknown'
 }
@@ -137,7 +137,9 @@ export const devices: Device[] = Array.from({ length: 40 }, (_, index) => {
   const signals = {
     mdm: signal(index % 12 === 0 ? 'MDM provider' : 'Intune', age),
     entra: signal('Microsoft Entra', index % 9 === 0 ? 42 : age),
-    app: signal('App usage', index % 11 === 0 ? null : age),
+    app: index % 11 === 0
+      ? { source: 'App usage', observed_at: isoAtOffset(1), freshness: 'fresh' as const, last_used_at: null }
+      : signal('App usage', age),
     network: signal('Network observation', index % 8 === 0 ? 30 : age),
     vpn: signal('VPN gateway', index % 6 === 0 ? 20 : age),
     wifi: signal('Wireless controller', index % 15 === 0 ? null : age),
@@ -175,7 +177,7 @@ export const devices: Device[] = Array.from({ length: 40 }, (_, index) => {
     lifecycle_state: lifecycleState,
     approval_state: approvalState,
     compliance_state: complianceState,
-    activity_class: classifyActivity(Object.values(signals)),
+    activity_class: classifyActivity([signals.app]),
     identifiers,
     last_used_mdm: signals.mdm,
     last_used_azure_ad: signals.entra,

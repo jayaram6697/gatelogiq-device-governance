@@ -129,7 +129,12 @@ export function Layout() {
             <span aria-hidden="true">/</span>
             <span>{activeWorkspace?.name}</span>
           </div>
-          <Outlet />
+          <Outlet context={{
+            tenantId: activeTenant.id,
+            workspaceId: activeWorkspace?.id ?? '',
+            tenantName: activeTenant.name,
+            workspaceName: activeWorkspace?.name ?? '',
+          }} />
         </main>
       </div>
     </div>
