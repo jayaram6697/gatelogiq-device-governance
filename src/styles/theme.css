@@ -1,0 +1,15 @@
+:root {
+  --primary: #2563eb;
+  --primary-light: #eff6ff;
+  --surface: #ffffff;
+  --text: #1f2937;
+  --border: #dbe2ea;
+  --muted: #64748b;
+  --good: #15803d;
+  --good-bg: #dcfce7;
+  --pending: #a16207;
+  --pending-bg: #fef9c3;
+  --blocked: #b91c1c;
+  --blocked-bg: #fee2e2;
+  --shadow: 0 1px 3px rgba(31, 41, 55, 0.12);
+}
