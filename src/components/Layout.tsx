@@ -117,7 +117,7 @@ export function Layout() {
             <span className="avatar" aria-hidden="true">{adminUser.name.charAt(0)}</span>
             <span className="user-copy">
               <strong>{adminUser.name}</strong>
-              <small>{adminUser.role}</small>
+              <small>{adminUser.role.name}</small>
             </span>
             <ChevronDown size={16} aria-hidden="true" />
           </button>
