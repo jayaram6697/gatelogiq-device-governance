@@ -1,11 +1,13 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
+import { Tabs } from '../components/Tabs'
 import { adminUser, appUsage, mdmProviders, users, workspaces } from '../data/mockData'
 import { deviceRecords, updateDeviceRecord, writeDeviceAudit } from '../data/deviceStore'
 import { StateBadge } from './mdmShared'
 import { formatAdminTime, PAGE_REFERENCE_TIME, scopedDevices, useScope } from './mdmUtils'
+import { ActivityTrackingTab, RemoteCommandsTab } from './DeviceOperationsTabs'
 
 type DeviceAction = 'Approve' | 'Reject' | 'Suspend' | 'Revoke' | 'Export selected'
 
@@ -17,11 +19,15 @@ export function DevicesPage() {
   const effectiveWorkspace = queryWorkspace && availableWorkspaceIds.includes(queryWorkspace) ? queryWorkspace : workspaceId
   const activityParam = params.get('activity') ?? ''
   const [selected, setSelected] = useState<string[]>([])
+  const [expandedDeviceId, setExpandedDeviceId] = useState<string | null>(null)
   const [action, setAction] = useState<DeviceAction | ''>('')
   const [reason, setReason] = useState('')
   const [confirmed, setConfirmed] = useState(false)
   const [, setRevision] = useState(0)
   const [search, setSearch] = useState('')
+  const [activeTab, setActiveTab] = useState('inventory')
+  const [activityLoading, setActivityLoading] = useState(false)
+  const [commandRequestOpen, setCommandRequestOpen] = useState(false)
   const [filters, setFilters] = useState({
     lifecycle: params.get('lifecycle') || 'all',
     approval: params.get('approval') || 'all',
@@ -134,7 +140,29 @@ export function DevicesPage() {
 
   return (
     <>
-      <PageHeader title="Devices" actionLabel="Export selected" onAction={() => setAction('Export selected')} />
+      <PageHeader
+        title="Devices"
+        actionLabel={activeTab === 'inventory' ? 'Export selected' : activeTab === 'activity' ? 'Refresh activity' : 'New command'}
+        actionDisabled={activeTab === 'inventory' && (!selected.length || !exportAllowed)}
+        onAction={() => {
+          if (activeTab === 'inventory') setAction('Export selected')
+          else if (activeTab === 'activity') {
+            setActivityLoading(true)
+            window.setTimeout(() => setActivityLoading(false), 350)
+          }
+          else setCommandRequestOpen(true)
+        }}
+      />
+      <Tabs
+        tabs={[
+          { id: 'inventory', label: 'Inventory' },
+          { id: 'activity', label: 'Activity tracking' },
+          { id: 'commands', label: 'Remote commands' },
+        ]}
+        activeTab={activeTab}
+        onChange={setActiveTab}
+      />
+      {activeTab === 'inventory' && <>
       {queryWorkspace === 'all' && <p className="scope-note">Showing all workspaces in the active tenant. The selected tenant remains unchanged.</p>}
       {integrationUnavailable && <div className="error-state" role="alert">Provider integration unavailable. Inventory may be incomplete; check provider settings before taking action.</div>}
       {staleInventory && <p className="scope-note">Partial inventory warning: some provider device data is stale.</p>}
@@ -178,29 +206,30 @@ export function DevicesPage() {
 
       {filtered.length === 0 ? <div className="content-card"><EmptyState title="No devices found" description="No devices match these filters. Change or clear the filters and try again." /></div> : (
         <div className="table-card">
-          <table>
+          <table className="device-inventory-table">
             <thead><tr>
               <th><input type="checkbox" checked={selected.length === filtered.length && filtered.length > 0} onChange={toggleAll} aria-label="Select all filtered devices" /></th>
-              <th>Device name</th><th>Lifecycle</th><th>Platform / model</th><th>Assigned user</th><th>Workspace</th><th>Ownership</th><th>Approval</th><th>Compliance</th><th>MDM sync age</th><th>Last PWA activity</th><th>Last observed IP</th><th>Actions</th>
+              <th>Device name</th><th>Lifecycle</th><th className="device-optional optional-platform">Platform / model</th><th className="device-optional optional-assigned">Assigned user</th><th className="device-optional optional-workspace">Workspace</th><th className="device-optional optional-ownership">Ownership</th><th>Approval</th><th>Compliance</th><th className="device-optional optional-mdm">MDM sync age</th><th className="device-optional optional-activity">Last PWA activity</th><th className="device-optional optional-ip">Last observed IP</th><th>Actions</th>
             </tr></thead>
             <tbody>{filtered.map((device) => {
               const workspace = workspaces.find((item) => item.id === device.workspace_id)
               const syncAt = device.last_used_mdm.observed_at
               const syncAge = syncAt ? `${Math.max(0, Math.floor((PAGE_REFERENCE_TIME - new Date(syncAt).getTime()) / 86_400_000))} days` : 'Not available'
               return (
+                <Fragment key={device.device_id}>
                 <tr key={device.device_id}>
                   <td><input type="checkbox" checked={selected.includes(device.device_id)} onChange={() => toggleDevice(device.device_id)} aria-label={`Select ${device.name}`} /></td>
-                  <td><Link className="device-link" to={detailPath(device.device_id)}>{device.name}</Link><small className="table-subtext">{device.device_id}</small></td>
+                  <td className="device-name-cell"><Link className="device-link" to={detailPath(device.device_id)}>{device.name}</Link><small className="table-subtext">{device.device_id}</small><button type="button" className="device-more-toggle" aria-expanded={expandedDeviceId === device.device_id} aria-controls={`more-${device.device_id}`} onClick={() => setExpandedDeviceId((current) => current === device.device_id ? null : device.device_id)}>{expandedDeviceId === device.device_id ? 'Hide details' : 'More details'}</button></td>
                   <td><StateBadge value={device.lifecycle_state} /></td>
-                  <td>{device.OS.name} {device.OS.version}<small className="table-subtext">{device.OS.platform} · build {device.OS.build}</small></td>
-                  <td>{assignedName(device.assigned_user_id)}</td>
-                  <td>{workspace?.name ?? 'Unknown workspace'}</td>
-                  <td>{device.ownership}</td>
+                  <td className="device-optional optional-platform">{device.OS.name} {device.OS.version}<small className="table-subtext">{device.OS.platform} · build {device.OS.build}</small></td>
+                  <td className="device-optional optional-assigned">{assignedName(device.assigned_user_id)}</td>
+                  <td className="device-optional optional-workspace">{workspace?.name ?? 'Unknown workspace'}</td>
+                  <td className="device-optional optional-ownership">{device.ownership}</td>
                   <td><StateBadge value={device.approval_state} /></td>
                   <td><StateBadge value={device.compliance_state} /></td>
-                  <td>{syncAge}<small className="table-subtext">Source: {device.last_used_mdm.source} · {device.last_used_mdm.freshness}</small></td>
-                  <td>{formatAdminTime(device.last_used_app_usage.last_used_at)}<small className="table-subtext">Source: {device.last_used_app_usage.source} · {device.last_used_app_usage.freshness}</small></td>
-                  <td title="IP data is permission-controlled and not included in this mock inventory">Not available</td>
+                  <td className="device-optional optional-mdm">{syncAge}<small className="table-subtext">Source: {device.last_used_mdm.source} · {device.last_used_mdm.freshness}</small></td>
+                  <td className="device-optional optional-activity">{formatAdminTime(device.last_used_app_usage.last_used_at)}<small className="table-subtext">Source: {device.last_used_app_usage.source} · {device.last_used_app_usage.freshness}</small></td>
+                  <td className="device-optional optional-ip" title="IP data is permission-controlled and not included in this mock inventory">Not available</td>
                   <td className="row-actions">
                     <Link to={detailPath(device.device_id)}>Details</Link>
                     {device.approval_state === 'pending' && <>
@@ -212,6 +241,18 @@ export function DevicesPage() {
                     <button type="button" onClick={() => { setSelected([device.device_id]); setAction('Revoke') }}>Revoke</button>
                   </td>
                 </tr>
+                {expandedDeviceId === device.device_id && <tr className="device-more-row" id={`more-${device.device_id}`} key={`more-${device.device_id}`}>
+                  <td colSpan={13}><div className="device-more-grid">
+                    <div><strong>Platform / model</strong><span>{device.OS.name} {device.OS.version} · {device.OS.platform} · build {device.OS.build}</span></div>
+                    <div><strong>Assigned user</strong><span>{assignedName(device.assigned_user_id)}</span></div>
+                    <div><strong>Workspace / ownership</strong><span>{workspace?.name ?? 'Unknown workspace'} · {device.ownership}</span></div>
+                    <div><strong>MDM sync age</strong><span>{syncAge} · {device.last_used_mdm.source} · {device.last_used_mdm.freshness}</span></div>
+                    <div><strong>Last PWA activity</strong><span>{formatAdminTime(device.last_used_app_usage.last_used_at)} · {device.last_used_app_usage.source} · {device.last_used_app_usage.freshness}</span></div>
+                    <div><strong>Last observed IP</strong><span>Not available</span></div>
+                    <Link to={detailPath(device.device_id)}>Open device details</Link>
+                  </div></td>
+                </tr>}
+                </Fragment>
               )
             })}</tbody>
           </table>
@@ -230,6 +271,9 @@ export function DevicesPage() {
           </div>
         </div>
       </div>}
+      </>}
+      {activeTab === 'activity' && <ActivityTrackingTab loading={activityLoading} />}
+      {activeTab === 'commands' && <RemoteCommandsTab requestOpen={commandRequestOpen} onCloseRequest={() => setCommandRequestOpen(false)} />}
     </>
   )
 }

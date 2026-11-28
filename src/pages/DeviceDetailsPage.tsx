@@ -4,11 +4,11 @@ import { Eye, EyeOff } from 'lucide-react'
 import { PageHeader } from '../components/PageHeader'
 import { Tabs } from '../components/Tabs'
 import { EmptyState } from '../components/EmptyState'
-import { activityEvents, adminUser, appUsage, applications, complianceRules, mdmProviders, remoteCommands, users, workspaces } from '../data/mockData'
-import { deviceAuditEvents, deviceRecords, updateDeviceRecord, writeDeviceAudit } from '../data/deviceStore'
+import { activityEvents, adminUser, appUsage, applications, complianceRules, remoteCommands, users, workspaces } from '../data/mockData'
+import { deviceAuditEvents, deviceRecords, requestRemoteCommand, writeDeviceAudit } from '../data/deviceStore'
 import type { RemoteCommand } from '../types'
 import { DeviceBadges, Freshness, InfoValue, SectionCard, StateBadge } from './mdmShared'
-import { formatAdminTime, useScope } from './mdmUtils'
+import { formatAdminTime, supportedCommandsForDevice, useScope } from './mdmUtils'
 
 const tabs = [
   { id: 'overview', label: 'Overview' },
@@ -48,6 +48,8 @@ export function DeviceDetailsPage() {
   const [commandType, setCommandType] = useState<RemoteCommand['command']>('sync')
   const [commandReason, setCommandReason] = useState('')
   const [commandConfirmed, setCommandConfirmed] = useState(false)
+  const [commandDualApproval, setCommandDualApproval] = useState(false)
+  const [commandError, setCommandError] = useState('')
 
   const requestedWorkspace = searchParams.get('workspaceId')
   const device = deviceRecords.find((item) => item.device_id === id && item.tenant_id === tenantId &&
@@ -55,7 +57,6 @@ export function DeviceDetailsPage() {
       (requestedWorkspace && workspaces.some((workspace) => workspace.id === requestedWorkspace && workspace.tenantId === tenantId)
         ? item.workspace_id === requestedWorkspace
         : item.workspace_id === workspaceId)))
-  const provider = mdmProviders.find((item) => item.name === device?.provider)
   const deviceEvents = activityEvents
     .filter((event) => event.device_id === device?.device_id)
     .sort((a, b) => new Date(b.occurred_at).getTime() - new Date(a.occurred_at).getTime())
@@ -78,7 +79,7 @@ export function DeviceDetailsPage() {
   const deviceUsage = appUsage.filter((usage) => usage.device_id === device?.device_id)
   const deviceCommands = remoteCommands.filter((command) => command.device_id === device?.device_id)
   const deviceAudit = deviceAuditEvents.filter((event) => event.target_id === device?.device_id)
-  const supportedCommands = provider?.capabilities.remote_commands ? ['sync', 'lock', 'restart', 'retire'] as const : []
+  const supportedCommands = supportedCommandsForDevice(device)
   const canRevealIdentifiers = adminUser.role.permissions.includes('identifiers.reveal')
   const canReadAudit = adminUser.role.permissions.includes('audit.read')
 
@@ -99,41 +100,24 @@ export function DeviceDetailsPage() {
     setRevision((value) => value + 1)
   }
   const submitCommand = () => {
-    if (!device || !provider?.capabilities.remote_commands || !commandReason.trim() || !commandConfirmed) return
-    const now = new Date().toISOString()
-    const command: RemoteCommand = {
-      id: `command-live-${Date.now()}`,
-      device_id: device.device_id,
-      tenant_id: device.tenant_id,
-      workspace_id: device.workspace_id,
-      command: commandType,
-      status: 'Pending',
-      requested_by: adminUser.name,
-      reason: commandReason,
-      requested_at: now,
-      acknowledged_at: null,
-      completed_at: null,
-      failed_at: null,
-      failure_reason: null,
+    if (!device || !supportedCommands.includes(commandType)) {
+      setCommandError('This command is not supported by the selected provider and enrollment.')
+      return
     }
-    remoteCommands.unshift(command)
-    const before = { lifecycle_state: device.lifecycle_state }
-    const updatedDevice = updateDeviceRecord(
-      device.device_id,
-      tenantId,
-      commandType === 'retire' ? { lifecycle_state: 'retired' } : {},
-    )
-    if (!updatedDevice) return
-    writeDeviceAudit({
-      device: updatedDevice,
-      action: commandType === 'retire' ? 'device.retire' : 'device.command',
-      reason: commandReason,
-      before,
-      after: { lifecycle_state: updatedDevice.lifecycle_state, command: commandType, command_id: command.id },
-    })
+    if (!commandReason.trim()) {
+      setCommandError('Enter a reason for this command.')
+      return
+    }
+    if ((commandType === 'wipe' || commandType === 'retire') && !commandConfirmed) {
+      setCommandError('Confirm this destructive command before submitting.')
+      return
+    }
+    requestRemoteCommand(device, commandType, commandReason, (commandType === 'wipe' || commandType === 'retire') && commandDualApproval)
     setShowCommandForm(false)
     setCommandReason('')
     setCommandConfirmed(false)
+    setCommandDualApproval(false)
+    setCommandError('')
     setRevision((value) => value + 1)
   }
   const exportAudit = () => {
@@ -163,7 +147,7 @@ export function DeviceDetailsPage() {
 
   return (
     <>
-      {provider?.capabilities.remote_commands
+      {supportedCommands.length > 0
         ? <PageHeader title={device.name} actionLabel="Run command" onAction={() => setShowCommandForm(true)} />
         : <div className="page-header"><h1>{device.name}</h1></div>}
       <p className="page-subtitle">{device.device_id} · {device.provider} · {workspace?.name ?? 'Unknown workspace'}</p>
@@ -265,7 +249,7 @@ export function DeviceDetailsPage() {
         </div>}
 
         {activeTab === 'commands' && <div>
-          {!provider?.capabilities.remote_commands && <p className="notice-copy">Remote commands are unavailable for this provider or enrollment mode.</p>}
+          {supportedCommands.length === 0 && <p className="notice-copy">Remote commands are unavailable for this provider or enrollment mode.</p>}
           {deviceCommands.length ? <div className="data-list">
             {deviceCommands.map((command) => (
               <article key={command.id}>
@@ -276,7 +260,7 @@ export function DeviceDetailsPage() {
               </article>
             ))}
           </div> : <EmptyState title="No commands" description="Supported command requests and provider execution status will appear here." />}
-          {provider?.capabilities.remote_commands && <p className="muted-copy">Supported now: {supportedCommands.join(', ')}.</p>}
+          {supportedCommands.length > 0 && <p className="muted-copy">Supported now: {supportedCommands.join(', ')}.</p>}
         </div>}
 
         {activeTab === 'audit' && (canReadAudit ? <>
@@ -311,11 +295,15 @@ export function DeviceDetailsPage() {
         <div className="modal" role="dialog" aria-modal="true" aria-labelledby="command-title">
           <h2 id="command-title">Run command</h2>
           {supportedCommands.length ? <>
-            <label><span>Command</span><select value={commandType} onChange={(event) => setCommandType(event.target.value as RemoteCommand['command'])}>{supportedCommands.map((command) => <option key={command} value={command}>{command}</option>)}</select></label>
-            <label><span>Reason</span><textarea value={commandReason} onChange={(event) => setCommandReason(event.target.value)} required /></label>
-            <label className="confirm-check"><input type="checkbox" checked={commandConfirmed} onChange={(event) => setCommandConfirmed(event.target.checked)} />I confirm this provider command.</label>
-            {commandType === 'retire' && <p className="notice-copy">Retire will change the device lifecycle and requires explicit confirmation.</p>}
-            <div className="modal-actions"><button type="button" onClick={() => setShowCommandForm(false)}>Cancel</button><button className="primary-button" type="button" disabled={!commandReason.trim() || !commandConfirmed} onClick={submitCommand}>Submit command</button></div>
+            <label><span>Command</span><select value={commandType} onChange={(event) => { setCommandType(event.target.value as RemoteCommand['command']); setCommandError('') }}>{supportedCommands.map((command) => <option key={command} value={command}>{command}</option>)}</select></label>
+            <label><span>Reason</span><textarea value={commandReason} onChange={(event) => { setCommandReason(event.target.value); setCommandError('') }} required /></label>
+            {(commandType === 'wipe' || commandType === 'retire') && <>
+              <p className="notice-copy">{commandType} remains Pending until the provider reports completion. Explicit confirmation and a reason are required.</p>
+              <label className="confirm-check"><input type="checkbox" checked={commandConfirmed} onChange={(event) => { setCommandConfirmed(event.target.checked); setCommandError('') }} />I confirm this destructive command.</label>
+              <label className="confirm-check"><input type="checkbox" checked={commandDualApproval} onChange={(event) => setCommandDualApproval(event.target.checked)} />Require optional dual approval</label>
+            </>}
+            {commandError && <p className="validation-message" role="alert">{commandError}</p>}
+            <div className="modal-actions"><button type="button" onClick={() => setShowCommandForm(false)}>Cancel</button><button className="primary-button" type="button" onClick={submitCommand}>Submit command</button></div>
           </> : <>
             <p>Commands are unavailable for this provider or enrollment mode.</p><div className="modal-actions"><button type="button" onClick={() => setShowCommandForm(false)}>Close</button></div>
           </>}

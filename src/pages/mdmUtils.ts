@@ -1,5 +1,6 @@
 import { useOutletContext } from 'react-router-dom'
-import type { Device } from '../types'
+import { mdmProviders } from '../data/mockData'
+import type { Device, RemoteCommand } from '../types'
 
 export type ScopeContext = {
   tenantId: string
@@ -29,6 +30,14 @@ export function formatAdminTime(value: string | null | undefined, options?: Intl
 
 export function scopedDevices(devices: Device[], tenantId: string, workspaceId: string) {
   return devices.filter((device) => device.tenant_id === tenantId && device.workspace_id === workspaceId)
+}
+
+export function supportedCommandsForDevice(device: Device | undefined | null): RemoteCommand['command'][] {
+  if (!device || !device.provider_device_id || device.lifecycle_state === 'retired') return []
+  const provider = mdmProviders.find((item) => item.name === device.provider)
+  if (!provider || provider.status !== 'connected' || !provider.capabilities.remote_commands) return []
+  const enrollmentCommands = provider.capabilities.supported_commands_by_enrollment_mode?.[device.enrollment_mode] ?? []
+  return (provider.capabilities.supported_commands ?? []).filter((command) => enrollmentCommands.includes(command))
 }
 
 export function statusTone(status: string): 'good' | 'pending' | 'blocked' {

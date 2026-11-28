@@ -99,22 +99,23 @@ export function ApprovalsPage() {
         <aside className="approval-list" aria-label="Pending device approvals">
           {queue.map((device) => {
             const age = Math.max(0, Math.floor((PAGE_REFERENCE_TIME - new Date(device.created_at).getTime()) / 86_400_000))
+            const ageLabel = age === 1 ? '1 day' : `${age} days`
             return <button type="button" key={device.device_id} className={selectedDevice?.device_id === device.device_id ? 'approval-item active' : 'approval-item'} onClick={() => setSelectedId(device.device_id)}>
-              <div><strong>{device.name}</strong><small>{age} days · {device.OS.platform} · {device.provider}</small></div>
+              <div><strong>{device.name}</strong><small>{ageLabel} · {device.OS.platform} · {device.provider}</small></div>
               <StateBadge value="pending" />
             </button>
           })}
         </aside>
         {selectedDevice && <section className="content-card approval-detail">
           <div className="approval-heading">
-            <div><h2>{selectedDevice.name}</h2><p>{selectedDevice.device_id} · waiting {ageDays} days</p></div>
+            <div><h2>{selectedDevice.name}</h2><p>{selectedDevice.device_id} · waiting {ageDays === 1 ? '1 day' : `${ageDays} days`}</p></div>
             <Link className="secondary-button" to={`/devices/${selectedDevice.device_id}`}>Open device</Link>
           </div>
           <div className="approval-badges"><DeviceBadges device={selectedDevice} /><StateBadge value={selectedDevice.lifecycle_state} /></div>
 
           <h3>Queue information</h3>
           <div className="info-grid approval-evidence">
-            <div><span>Request age</span><strong>{ageDays} days · created {formatAdminTime(selectedDevice.created_at)}</strong></div>
+            <div><span>Request age</span><strong>{ageDays === 1 ? '1 day' : `${ageDays} days`} · created {formatAdminTime(selectedDevice.created_at)}</strong></div>
             <div><span>Requesting user</span><strong>{requestedBy}</strong></div>
             <div><span>Workspace</span><strong>{deviceWorkspace?.name ?? 'Unknown'}</strong></div>
             <div><span>Platform</span><strong>{selectedDevice.OS.platform}</strong></div>

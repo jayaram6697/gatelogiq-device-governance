@@ -1,11 +1,14 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import './App.css'
 import { Layout } from './components/Layout'
-import { PlaceholderPage } from './pages/PlaceholderPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { DevicesPage } from './pages/DevicesPage'
 import { DeviceDetailsPage } from './pages/DeviceDetailsPage'
 import { ApprovalsPage } from './pages/ApprovalsPage'
+import { PoliciesPage } from './pages/PoliciesPage'
+import { AuditReportsPage } from './pages/AuditReportsPage'
+import { AlertsPage } from './pages/AlertsPage'
+import { SettingsPage } from './pages/SettingsPage'
 
 function App() {
   return (
@@ -16,9 +19,10 @@ function App() {
           <Route path="devices" element={<DevicesPage />} />
           <Route path="devices/:id" element={<DeviceDetailsPage />} />
           <Route path="approvals" element={<ApprovalsPage />} />
-          <Route path="policies" element={<PlaceholderPage title="Policies" actionLabel="Create policy" description="No policies to show." />} />
-          <Route path="audit" element={<PlaceholderPage title="Audit & reports" actionLabel="Create report" description="No reports to show." />} />
-          <Route path="settings" element={<PlaceholderPage title="Settings" actionLabel="Save changes" description="Settings content will appear here." />} />
+          <Route path="policies" element={<PoliciesPage />} />
+          <Route path="audit" element={<AuditReportsPage />} />
+          <Route path="alerts" element={<AlertsPage />} />
+          <Route path="settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

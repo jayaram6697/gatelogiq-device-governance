@@ -5,6 +5,9 @@ export type Tenant = {
   name: string
   status: TenantStatus
   created_at: string
+  plan?: string
+  device_limit?: number
+  support_access?: boolean
 }
 
 export type Workspace = {
@@ -13,6 +16,10 @@ export type Workspace = {
   tenant_id: string
   name: string
   status: 'active' | 'archived'
+  admin_user_ids?: string[]
+  user_ids?: string[]
+  application_ids?: string[]
+  policy_id?: string
 }
 
 export type ApplicationPlatform = 'iOS' | 'Android' | 'Windows'
@@ -24,12 +31,19 @@ export type Application = {
   bundle_id: string
   version: string
   platforms: ApplicationPlatform[]
+  origins?: string[]
+  client_id?: string
+  api_scopes?: string[]
+  workspace_ids?: string[]
+  status?: 'active' | 'inactive'
 }
 
 export type Role = {
   id: string
   name: string
   permissions: string[]
+  responsibilities?: string
+  scope_description?: string
 }
 
 export type User = {
@@ -55,6 +69,7 @@ export type LifecycleState = 'active' | 'pending' | 'suspended' | 'retired' | 'q
 export type ApprovalState = 'approved' | 'pending' | 'rejected' | 'revoked'
 export type ComplianceState = 'compliant' | 'warning' | 'noncompliant' | 'unknown'
 export type ActivityClass = 'Active Today' | 'Recently Active' | 'Inactive' | 'Dormant' | 'Never Used' | 'Unknown'
+export type EnrollmentMode = 'fully_managed' | 'work_profile' | 'supervised' | 'unknown'
 
 export type IdentifierType = 'serial' | 'imei' | 'mac' | 'udid' | 'imei2' | 'hardware_id'
 export type IdentifierConfidence = 'high' | 'medium' | 'low'
@@ -91,6 +106,7 @@ export type Device = {
   mac_addresses: Identifier[]
   OS: Os
   os: Os
+  enrollment_mode: EnrollmentMode
   ownership: Ownership
   assigned_user: string | null
   assigned_user_id: string | null
@@ -181,6 +197,8 @@ export type ComplianceRule = {
   severity: RuleSeverity
   enabled: boolean
   required: boolean
+  freshness_days: number
+  remediation_guidance: string
 }
 
 export type AccessPolicy = {
@@ -190,10 +208,13 @@ export type AccessPolicy = {
   tenant_id: string
   workspace_id: string
   enabled: boolean
+  enabled_application_ids: string[]
+  authorized_scopes: string[]
   target_device_states: LifecycleState[]
   target_ownership: Ownership[]
   allowed: boolean
   requires_approval: boolean
+  deny_reason_codes: string[]
 }
 
 export type TrackingPolicy = {
@@ -207,6 +228,25 @@ export type TrackingPolicy = {
   dormant_threshold_days: number
   stale_source_days: number
   retain_activity_days: number
+  telemetry: {
+    pwa_activity: boolean
+    app_usage: boolean
+    mdm_signals: boolean
+    network_observations: boolean
+    location_history: boolean
+  }
+  privacy: {
+    mask_identifiers: boolean
+    location_requires_reason: boolean
+    network_history_days: number
+    identifier_history_days: number
+  }
+  alert_thresholds: {
+    no_activity_days: number
+    never_used: boolean
+    repeated_auth_failures: number
+    unusual_devices_per_user: number
+  }
 }
 
 export type MdmProvider = {
@@ -221,8 +261,13 @@ export type MdmProvider = {
     app_usage: boolean
     network_observation: boolean
     identifier_resolution: boolean
+    supported_commands?: RemoteCommand['command'][]
+    supported_commands_by_enrollment_mode?: Partial<Record<EnrollmentMode, RemoteCommand['command'][]>>
   }
   last_sync_at: string | null
+  consent_status?: 'granted' | 'pending' | 'revoked'
+  sync_schedule_minutes?: number
+  health_status?: 'healthy' | 'stale' | 'error'
 }
 
 export type RemoteCommandStatus = 'Pending' | 'Acknowledged' | 'Completed' | 'Failed'
@@ -241,6 +286,8 @@ export type RemoteCommand = {
   completed_at: string | null
   failed_at: string | null
   failure_reason: string | null
+  requires_dual_approval?: boolean
+  dual_approval_state?: 'not_required' | 'pending' | 'approved'
 }
 
 export type AlertType =
@@ -270,6 +317,7 @@ export type Alert = {
   unread: boolean
   created_at: string
   resolved_at: string | null
+  acknowledged_at?: string | null
 }
 
 export type Notification = {
@@ -299,6 +347,8 @@ export type AuditAction =
   | 'device.revoke'
   | 'device.bulk_suspend'
   | 'device.bulk_revoke'
+  | 'alert.acknowledge'
+  | 'location.view'
   | 'device.retire'
   | 'device.quarantine'
   | 'device.command'
@@ -307,6 +357,12 @@ export type AuditAction =
   | 'policy.delete'
   | 'report.create'
   | 'report.export'
+  | 'audit.search'
+  | 'application.create'
+  | 'integration.update'
+  | 'enrollment.create'
+  | 'support_mode.enable'
+  | 'support_mode.disable'
   | 'user.update'
   | 'role.update'
 
@@ -318,17 +374,49 @@ export type AuditEvent = {
   actor_id: string
   actor_name: string
   action: AuditAction
-  target_type: 'tenant' | 'workspace' | 'device' | 'policy' | 'report' | 'user' | 'role' | 'command'
+  target_type: 'tenant' | 'workspace' | 'device' | 'policy' | 'report' | 'user' | 'role' | 'command' | 'alert' | 'application' | 'integration' | 'enrollment'
   target_id: string
   reason: string
   timestamp: string
   created_at: string
-  result: 'success' | 'failure'
+  result: 'success' | 'failure' | 'denied' | 'pending'
   ip_address: string
   user_agent: string
   before: Record<string, unknown> | null
   after: Record<string, unknown> | null
   metadata: Record<string, string | number | boolean | null>
+  event_type?: string
+  category?: string
+  actor_type?: 'end_user' | 'administrator' | 'service' | 'provider' | 'system'
+  device_id?: string | null
+  occurred_at_utc?: string
+  recorded_at_utc?: string
+  identifier_reference?: string | null
+  application_id?: string | null
+  session_id?: string | null
+  correlation_id?: string
+  source?: string
+  storage?: 'live' | 'archived'
+  verification_status?: 'verified' | 'pending' | 'failed'
+}
+
+export type EnrollmentRequest = {
+  id: string
+  tenant_id: string
+  workspace_id: string
+  user_id: string | null
+  user_name: string
+  email: string
+  platform: ApplicationPlatform
+  provider: string | null
+  status: 'pending' | 'in_progress' | 'complete' | 'failed'
+  requested_at: string
+}
+
+export type EnrollmentPortalSettings = {
+  enabled: boolean
+  instructions: string
+  allowed_platforms: ApplicationPlatform[]
 }
 
 export type Report = {

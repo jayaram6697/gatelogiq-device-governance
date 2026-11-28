@@ -38,18 +38,28 @@ export function DashboardPage() {
   ), [tenantId, trendWorkspace, applicationId])
   const trendPoints = useMemo(() => Array.from({ length: 7 }, (_, index) => {
     const bucketSize = trendPeriod === 'daily' ? 1 : 7
-    const start = index * bucketSize
+    const startAgeDays = (6 - index) * bucketSize
     const matching = trendEvents.filter((event) => {
       const ageDays = Math.floor((Date.now() - new Date(event.occurred_at).getTime()) / 86_400_000)
-      return ageDays >= start && ageDays < start + bucketSize
+      return ageDays >= startAgeDays && ageDays < startAgeDays + bucketSize
     })
+    const endDate = new Date()
+    endDate.setDate(endDate.getDate() - startAgeDays)
+    const startDate = new Date(endDate)
+    startDate.setDate(startDate.getDate() - bucketSize + 1)
+    const dateLabel = trendPeriod === 'daily'
+      ? endDate.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' })
+      : `${startDate.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' })}–${endDate.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' })}`
     return {
-      label: trendPeriod === 'daily' ? `${7 - index}d` : `${(7 - index) * 7}d`,
+      label: dateLabel,
       activeDevices: new Set(matching.map((event) => event.device_id)).size,
       sessions: matching.filter((event) => event.type === 'app_usage' || event.type === 'login').length,
     }
-  }).reverse(), [trendEvents, trendPeriod])
+  }), [trendEvents, trendPeriod])
   const trendMax = Math.max(1, ...trendPoints.flatMap((point) => [point.activeDevices, point.sessions]))
+  const trendTickStep = Math.max(1, Math.ceil(trendMax / 4))
+  const trendScaleMax = trendTickStep * 4
+  const trendTicks = [4, 3, 2, 1, 0].map((multiple) => multiple * trendTickStep)
   const tenantWorkspaces = workspaces.filter((workspace) => workspace.tenantId === tenantId)
   const tenantAlerts = alerts.filter((alert) => alert.tenant_id === tenantId && alert.workspace_id === workspaceId && alert.status !== 'resolved')
   const staleDeviceCount = currentDevices.filter((device) => Object.values(device.last_used_signals).some((signal) => signal.freshness === 'stale')).length
@@ -115,25 +125,26 @@ export function DashboardPage() {
           </label>
         </div>
         <div className="trend-chart" role="img" aria-label={`${trendPeriod} active devices and PWA sessions`}>
-          {trendPoints.map((point, index) => (
+          <div className="trend-y-axis" aria-hidden="true">{trendTicks.map((tick) => <span key={tick}>{tick}</span>)}</div>
+          <div className="trend-plot">{trendPoints.map((point, index) => (
             <div className="trend-column" key={`${point.label}-${index}`}>
               <div className="trend-bars">
                 <Link
                   className="trend-bar active-device-bar"
-                  style={{ height: `${Math.max(4, point.activeDevices / trendMax * 100)}%` }}
-                  to={trendUrl(trendPeriod === 'daily' ? 6 - index : (6 - index) * 7)}
+                  style={{ height: `${Math.max(4, point.activeDevices / trendScaleMax * 100)}%` }}
+                  to={trendUrl((6 - index) * (trendPeriod === 'daily' ? 1 : 7))}
                   aria-label={`${point.activeDevices} active devices`}
                 />
                 <Link
                   className="trend-bar session-bar"
-                  style={{ height: `${Math.max(4, point.sessions / trendMax * 100)}%` }}
-                  to={trendUrl(trendPeriod === 'daily' ? 6 - index : (6 - index) * 7)}
+                  style={{ height: `${Math.max(4, point.sessions / trendScaleMax * 100)}%` }}
+                  to={trendUrl((6 - index) * (trendPeriod === 'daily' ? 1 : 7))}
                   aria-label={`${point.sessions} PWA sessions`}
                 />
               </div>
               <span>{point.label}</span>
             </div>
-          ))}
+          ))}</div>
         </div>
         <div className="trend-legend"><span>Active devices</span><span>PWA sessions</span></div>
       </SectionCard>
