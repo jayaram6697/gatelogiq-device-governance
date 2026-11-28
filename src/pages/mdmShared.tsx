@@ -1,8 +1,14 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
+import { Monitor, Smartphone, Tablet } from 'lucide-react'
 import { StatusBadge } from '../components/StatusBadge'
 import type { ApprovalState, ComplianceState, Device, LifecycleState } from '../types'
 import { formatAdminTime, statusTone } from './mdmUtils'
+
+export function PlatformIcon({ platform }: { platform: Device['OS']['platform'] }) {
+  const Icon = platform === 'Windows' ? Monitor : platform === 'Android' ? Tablet : Smartphone
+  return <span className={`platform-avatar platform-${platform.toLowerCase()}`} aria-label={`${platform} device`}><Icon size={19} aria-hidden="true" /></span>
+}
 
 export function DeviceBadges({ device }: { device: Device }) {
   return (

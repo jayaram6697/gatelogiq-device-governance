@@ -4,8 +4,9 @@ import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { applications, mdmProviders, users, workspaces } from '../data/mockData'
 import { deviceRecords, updateDeviceRecord, writeDeviceAudit } from '../data/deviceStore'
+import { useAuth } from '../auth/authContext'
 import type { AuditAction } from '../types'
-import { DeviceBadges, StateBadge } from './mdmShared'
+import { DeviceBadges, PlatformIcon, StateBadge } from './mdmShared'
 import { formatAdminTime, PAGE_REFERENCE_TIME, scopedDevices, useScope } from './mdmUtils'
 
 type Decision = 'Approve' | 'Reject' | 'Request remediation' | 'Suspend'
@@ -14,6 +15,8 @@ const mask = (value: string) => value ? `${value.slice(0, 3)}••••${value
 
 export function ApprovalsPage() {
   const { tenantId, workspaceId } = useScope()
+  const { user } = useAuth()
+  const canManageDevices = user?.role.permissions.includes('devices.manage') ?? false
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [decision, setDecision] = useState<Decision | ''>('')
   const [reason, setReason] = useState('')
@@ -48,7 +51,7 @@ export function ApprovalsPage() {
     setApplicationId('')
   }
   const submit = () => {
-    if (!selectedDevice || !decision || !reason.trim()) return
+    if (!canManageDevices || !selectedDevice || !decision || !reason.trim()) return
     const before = { approval_state: selectedDevice.approval_state, lifecycle_state: selectedDevice.lifecycle_state }
     let changes: Parameters<typeof updateDeviceRecord>[2]
     let action: AuditAction
@@ -97,18 +100,19 @@ export function ApprovalsPage() {
       <PageHeader title="Approvals" actionLabel="Review next" onAction={() => selectedDevice && setSelectedId(selectedDevice.device_id)} />
       {queue.length ? <div className="approval-layout">
         <aside className="approval-list" aria-label="Pending device approvals">
+          <div className="approval-list-heading"><div><strong>Review queue</strong><span>{queue.length} waiting</span></div></div>
           {queue.map((device) => {
             const age = Math.max(0, Math.floor((PAGE_REFERENCE_TIME - new Date(device.created_at).getTime()) / 86_400_000))
             const ageLabel = age === 1 ? '1 day' : `${age} days`
             return <button type="button" key={device.device_id} className={selectedDevice?.device_id === device.device_id ? 'approval-item active' : 'approval-item'} onClick={() => setSelectedId(device.device_id)}>
-              <div><strong>{device.name}</strong><small>{ageLabel} · {device.OS.platform} · {device.provider}</small></div>
+              <span className="approval-item-main"><PlatformIcon platform={device.OS.platform} /><span><strong>{device.name}</strong><small><span className="approval-waiting-dot" />Waiting {ageLabel} · {device.provider}</small></span></span>
               <StateBadge value="pending" />
             </button>
           })}
         </aside>
         {selectedDevice && <section className="content-card approval-detail">
           <div className="approval-heading">
-            <div><h2>{selectedDevice.name}</h2><p>{selectedDevice.device_id} · waiting {ageDays === 1 ? '1 day' : `${ageDays} days`}</p></div>
+            <div className="approval-device-heading"><PlatformIcon platform={selectedDevice.OS.platform} /><div><h2>{selectedDevice.name}</h2><p>{selectedDevice.device_id} · waiting {ageDays === 1 ? '1 day' : `${ageDays} days`}</p></div></div>
             <Link className="secondary-button" to={`/devices/${selectedDevice.device_id}`}>Open device</Link>
           </div>
           <div className="approval-badges"><DeviceBadges device={selectedDevice} /><StateBadge value={selectedDevice.lifecycle_state} /></div>
@@ -152,7 +156,7 @@ export function ApprovalsPage() {
 
           <div className="decision-actions">
             {(['Approve', 'Reject', 'Request remediation', 'Suspend'] as const).map((label) => (
-              <button type="button" className={label === 'Approve' ? 'primary-button' : 'secondary-button'} key={label} onClick={() => startDecision(label)}>{label}</button>
+              <button type="button" className={label === 'Approve' ? 'primary-button' : 'secondary-button'} key={label} disabled={!canManageDevices} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={() => startDecision(label)}>{label}</button>
             ))}
           </div>
         </section>}
@@ -174,7 +178,7 @@ export function ApprovalsPage() {
           </select></label>}
           <div className="modal-actions">
             <button type="button" onClick={() => setDecision('')}>Cancel</button>
-            <button className="primary-button" type="button" disabled={!reason.trim() || (scope === 'application' && !applicationId)} onClick={submit}>Confirm decision</button>
+            <button className="primary-button" type="button" disabled={!canManageDevices || !reason.trim() || (scope === 'application' && !applicationId)} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={submit}>Confirm decision</button>
           </div>
         </div>
       </div>}

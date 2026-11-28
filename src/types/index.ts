@@ -286,6 +286,7 @@ export type RemoteCommand = {
   completed_at: string | null
   failed_at: string | null
   failure_reason: string | null
+  confirmation?: 'Confirmed' | 'Not required'
   requires_dual_approval?: boolean
   dual_approval_state?: 'not_required' | 'pending' | 'approved'
 }
@@ -365,6 +366,8 @@ export type AuditAction =
   | 'support_mode.disable'
   | 'user.update'
   | 'role.update'
+  | 'auth.sign_in'
+  | 'auth.sign_out'
 
 export type AuditEvent = {
   audit_event_id: string

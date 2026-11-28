@@ -1,10 +1,37 @@
 import { adminUser, alerts, auditEvents, devices, remoteCommands } from './mockData'
-import type { AuditAction, AuditEvent, Device, RemoteCommand } from '../types'
+import type { AuditAction, AuditEvent, Device, RemoteCommand, User } from '../types'
+
+const AUTH_AUDIT_STORAGE_KEY = 'gatelogiq.demo.audit-events'
+
+function restoreAuthAuditEvents() {
+  const saved = sessionStorage.getItem(AUTH_AUDIT_STORAGE_KEY)
+  if (!saved) return []
+  try {
+    const stored = JSON.parse(saved) as unknown
+    if (!Array.isArray(stored)) {
+      sessionStorage.removeItem(AUTH_AUDIT_STORAGE_KEY)
+      return []
+    }
+    return stored.filter((entry): entry is AuditEvent => {
+      if (typeof entry !== 'object' || entry === null) return false
+      const event = entry as Partial<AuditEvent>
+      return event.action === 'auth.sign_in' || event.action === 'auth.sign_out'
+    })
+  } catch {
+    sessionStorage.removeItem(AUTH_AUDIT_STORAGE_KEY)
+    return []
+  }
+}
 
 export const deviceRecords: Device[] = devices.map((device) => ({ ...device }))
-export const deviceAuditEvents: AuditEvent[] = [...auditEvents]
+export const deviceAuditEvents: AuditEvent[] = [...auditEvents, ...restoreAuthAuditEvents()]
 
 let auditSequence = deviceAuditEvents.length
+let auditActor: User = adminUser
+
+export function setAuditActor(user: User) {
+  auditActor = user
+}
 
 export function updateDeviceRecord(
   deviceId: string,
@@ -22,7 +49,15 @@ export function requestRemoteCommand(
   commandName: RemoteCommand['command'],
   reason: string,
   requiresDualApproval: boolean,
+  confirmed: boolean,
 ) {
+  if (!auditActor.role.permissions.includes('devices.manage')) {
+    throw new Error('Your role cannot do this')
+  }
+  const confirmationRequired = commandName === 'wipe' || commandName === 'retire'
+  if (confirmationRequired && !confirmed) {
+    throw new Error('Confirm the destructive command before submitting.')
+  }
   const timestamp = new Date().toISOString()
   const command: RemoteCommand = {
     id: `command-live-${Date.now()}`,
@@ -31,13 +66,14 @@ export function requestRemoteCommand(
     workspace_id: device.workspace_id,
     command: commandName,
     status: 'Pending',
-    requested_by: adminUser.name,
+    requested_by: auditActor.name,
     reason,
     requested_at: timestamp,
     acknowledged_at: null,
     completed_at: null,
     failed_at: null,
     failure_reason: null,
+    confirmation: confirmationRequired ? 'Confirmed' : 'Not required',
     requires_dual_approval: requiresDualApproval,
     dual_approval_state: requiresDualApproval ? 'pending' : 'not_required',
   }
@@ -86,8 +122,8 @@ export function writeDeviceAudit({ device, action, reason, before = null, after 
   return writeAuditEvent({
     tenant_id: device.tenant_id,
     workspace_id: device.workspace_id,
-    actor_id: adminUser.id,
-    actor_name: adminUser.name,
+    actor_id: auditActor.id,
+    actor_name: auditActor.name,
     action,
     target_type: 'device',
     target_id: device.device_id,
@@ -115,8 +151,8 @@ type GenericAuditInput = {
 export function writeAuditEvent({
   tenant_id,
   workspace_id,
-  actor_id = adminUser.id,
-  actor_name = adminUser.name,
+  actor_id = auditActor.id,
+  actor_name = auditActor.name,
   action,
   target_type,
   target_id,
@@ -155,7 +191,7 @@ export function writeAuditEvent({
               : action.startsWith('integration.') ? 'Integration'
                 : action.startsWith('application.') ? 'Application'
                   : action.startsWith('enrollment.') ? 'Enrollment'
-                    : action.startsWith('user.') || action.startsWith('role.') ? 'Identity'
+                    : action.startsWith('user.') || action.startsWith('role.') || action.startsWith('auth.') ? 'Identity'
                       : 'Alert',
     actor_type: 'administrator',
     device_id: target_type === 'device' ? target_id : typeof metadata.device_id === 'string' ? metadata.device_id : null,
@@ -169,5 +205,11 @@ export function writeAuditEvent({
     verification_status: 'verified',
   }
   deviceAuditEvents.unshift(event)
+  if (action === 'auth.sign_in' || action === 'auth.sign_out') {
+    sessionStorage.setItem(
+      AUTH_AUDIT_STORAGE_KEY,
+      JSON.stringify(deviceAuditEvents.filter((item) => item.action === 'auth.sign_in' || item.action === 'auth.sign_out')),
+    )
+  }
   return event
 }

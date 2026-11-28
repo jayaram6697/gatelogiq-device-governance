@@ -1,12 +1,31 @@
-import { useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import {
+  Activity,
+  AlertTriangle,
+  Archive,
+  ArrowUpRight,
+  Ban,
+  CheckCircle2,
+  CircleHelp,
+  Clock3,
+  Hourglass,
+  Moon,
+  ShieldAlert,
+  Smartphone,
+  Sparkles,
+} from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import { PageHeader } from '../components/PageHeader'
+import type { ActivityTrendPoint } from '../components/ActivityTrendChart'
 import { activityEvents, alerts, applications, mdmProviders, workspaces } from '../data/mockData'
 import { deviceRecords } from '../data/deviceStore'
 import { SectionCard } from './mdmShared'
 import { formatAdminTime, scopedDevices, useScope } from './mdmUtils'
 
-type Metric = { label: string; value: number; query: string; group: 'status' | 'activity' }
+const ActivityTrendChart = lazy(() => import('../components/ActivityTrendChart').then((module) => ({ default: module.ActivityTrendChart })))
+
+type Metric = { label: string; value: number; query: string; group: 'status' | 'activity'; icon: LucideIcon }
 
 export function DashboardPage() {
   const navigate = useNavigate()
@@ -17,26 +36,35 @@ export function DashboardPage() {
 
   const currentDevices = scopedDevices(deviceRecords, tenantId, workspaceId)
   const statusMetrics: Metric[] = [
-    { label: 'Total enrolled', value: currentDevices.length, query: '', group: 'status' },
-    { label: 'Pending approval', value: currentDevices.filter((device) => device.approval_state === 'pending').length, query: 'approval=pending', group: 'status' },
-    { label: 'Approved', value: currentDevices.filter((device) => device.approval_state === 'approved').length, query: 'approval=approved', group: 'status' },
-    { label: 'Non-compliant', value: currentDevices.filter((device) => device.compliance_state === 'noncompliant').length, query: 'compliance=noncompliant', group: 'status' },
-    { label: 'Suspended', value: currentDevices.filter((device) => device.lifecycle_state === 'suspended').length, query: 'lifecycle=suspended', group: 'status' },
-    { label: 'Revoked', value: currentDevices.filter((device) => device.approval_state === 'revoked').length, query: 'approval=revoked', group: 'status' },
-    { label: 'Retired', value: currentDevices.filter((device) => device.lifecycle_state === 'retired').length, query: 'lifecycle=retired', group: 'status' },
+    { label: 'Total enrolled', value: currentDevices.length, query: '', group: 'status', icon: Smartphone },
+    { label: 'Pending approval', value: currentDevices.filter((device) => device.approval_state === 'pending').length, query: 'approval=pending', group: 'status', icon: Hourglass },
+    { label: 'Approved', value: currentDevices.filter((device) => device.approval_state === 'approved').length, query: 'approval=approved', group: 'status', icon: CheckCircle2 },
+    { label: 'Non-compliant', value: currentDevices.filter((device) => device.compliance_state === 'noncompliant').length, query: 'compliance=noncompliant', group: 'status', icon: AlertTriangle },
+    { label: 'Suspended', value: currentDevices.filter((device) => device.lifecycle_state === 'suspended').length, query: 'lifecycle=suspended', group: 'status', icon: Ban },
+    { label: 'Revoked', value: currentDevices.filter((device) => device.approval_state === 'revoked').length, query: 'approval=revoked', group: 'status', icon: ShieldAlert },
+    { label: 'Retired', value: currentDevices.filter((device) => device.lifecycle_state === 'retired').length, query: 'lifecycle=retired', group: 'status', icon: Archive },
   ]
+  const activityIcons: Record<string, LucideIcon> = {
+    'Active Today': Activity,
+    'Recently Active': Clock3,
+    Inactive: CircleHelp,
+    Dormant: Moon,
+    'Never Used': Sparkles,
+    Unknown: CircleHelp,
+  }
   const activityMetrics: Metric[] = ['Active Today', 'Recently Active', 'Inactive', 'Dormant', 'Never Used', 'Unknown'].map((activityClass) => ({
     label: activityClass,
     value: currentDevices.filter((device) => device.activity_class === activityClass).length,
     query: `activity=${activityClass}`,
     group: 'activity',
+    icon: activityIcons[activityClass],
   }))
   const trendEvents = useMemo(() => activityEvents.filter((event) =>
     event.tenant_id === tenantId &&
     (trendWorkspace === 'all' || event.workspace_id === trendWorkspace) &&
     (!applicationId || event.application_id === applicationId),
   ), [tenantId, trendWorkspace, applicationId])
-  const trendPoints = useMemo(() => Array.from({ length: 7 }, (_, index) => {
+  const trendPoints = useMemo<ActivityTrendPoint[]>(() => Array.from({ length: 7 }, (_, index) => {
     const bucketSize = trendPeriod === 'daily' ? 1 : 7
     const startAgeDays = (6 - index) * bucketSize
     const matching = trendEvents.filter((event) => {
@@ -51,15 +79,11 @@ export function DashboardPage() {
       ? endDate.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' })
       : `${startDate.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' })}–${endDate.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' })}`
     return {
-      label: dateLabel,
+    date: dateLabel,
       activeDevices: new Set(matching.map((event) => event.device_id)).size,
       sessions: matching.filter((event) => event.type === 'app_usage' || event.type === 'login').length,
     }
   }), [trendEvents, trendPeriod])
-  const trendMax = Math.max(1, ...trendPoints.flatMap((point) => [point.activeDevices, point.sessions]))
-  const trendTickStep = Math.max(1, Math.ceil(trendMax / 4))
-  const trendScaleMax = trendTickStep * 4
-  const trendTicks = [4, 3, 2, 1, 0].map((multiple) => multiple * trendTickStep)
   const tenantWorkspaces = workspaces.filter((workspace) => workspace.tenantId === tenantId)
   const tenantAlerts = alerts.filter((alert) => alert.tenant_id === tenantId && alert.workspace_id === workspaceId && alert.status !== 'resolved')
   const staleDeviceCount = currentDevices.filter((device) => Object.values(device.last_used_signals).some((signal) => signal.freshness === 'stale')).length
@@ -88,7 +112,9 @@ export function DashboardPage() {
         <div className="metric-grid status-metrics">
           {statusMetrics.map((metric) => (
             <Link key={metric.label} className="metric-card" to={metricUrl(metric)}>
-              <span>{metric.label}</span><strong>{metric.value}</strong>
+              <span className="dashboard-metric-heading"><span className="dashboard-metric-icon"><metric.icon size={18} aria-hidden="true" /></span><span className="dashboard-metric-hint">View <ArrowUpRight size={14} aria-hidden="true" /></span></span>
+              <strong className="dashboard-metric-value">{metric.value}</strong>
+              <span className="dashboard-metric-label">{metric.label}</span>
             </Link>
           ))}
         </div>
@@ -98,7 +124,9 @@ export function DashboardPage() {
         <div className="metric-grid activity-metrics">
           {activityMetrics.map((metric) => (
             <Link key={metric.label} className="metric-card" to={metricUrl(metric)}>
-              <span>{metric.label}</span><strong>{metric.value}</strong>
+              <span className="dashboard-metric-heading"><span className="dashboard-metric-icon"><metric.icon size={18} aria-hidden="true" /></span><span className="dashboard-metric-hint">View <ArrowUpRight size={14} aria-hidden="true" /></span></span>
+              <strong className="dashboard-metric-value">{metric.value}</strong>
+              <span className="dashboard-metric-label">{metric.label}</span>
             </Link>
           ))}
         </div>
@@ -124,42 +152,28 @@ export function DashboardPage() {
             </select>
           </label>
         </div>
-        <div className="trend-chart" role="img" aria-label={`${trendPeriod} active devices and PWA sessions`}>
-          <div className="trend-y-axis" aria-hidden="true">{trendTicks.map((tick) => <span key={tick}>{tick}</span>)}</div>
-          <div className="trend-plot">{trendPoints.map((point, index) => (
-            <div className="trend-column" key={`${point.label}-${index}`}>
-              <div className="trend-bars">
-                <Link
-                  className="trend-bar active-device-bar"
-                  style={{ height: `${Math.max(4, point.activeDevices / trendScaleMax * 100)}%` }}
-                  to={trendUrl((6 - index) * (trendPeriod === 'daily' ? 1 : 7))}
-                  aria-label={`${point.activeDevices} active devices`}
-                />
-                <Link
-                  className="trend-bar session-bar"
-                  style={{ height: `${Math.max(4, point.sessions / trendScaleMax * 100)}%` }}
-                  to={trendUrl((6 - index) * (trendPeriod === 'daily' ? 1 : 7))}
-                  aria-label={`${point.sessions} PWA sessions`}
-                />
-              </div>
-              <span>{point.label}</span>
-            </div>
-          ))}</div>
+        <div
+          className="activity-trend-chart"
+          role="img"
+          aria-label={`${trendPeriod} active devices and PWA sessions. Select a date to view matching devices.`}
+        >
+          <Suspense fallback={<div className="chart-loading-state">Loading activity trend…</div>}>
+            <ActivityTrendChart points={trendPoints} onSelectDate={(index) => navigate(trendUrl((6 - index) * (trendPeriod === 'daily' ? 1 : 7)))} />
+          </Suspense>
         </div>
-        <div className="trend-legend"><span>Active devices</span><span>PWA sessions</span></div>
       </SectionCard>
 
       <div className="dashboard-lower">
         <SectionCard title="MDM health">
           <dl className="health-list">
-            <div><dt>Last successful sync</dt><dd>{formatAdminTime(lastSync)}</dd></div>
-            <div><dt>Devices with stale data</dt><dd>{staleDeviceCount}</dd></div>
-            <div><dt>Integration errors</dt><dd>{integrationErrors.length}</dd></div>
-            <div><dt>Approval queue backlog</dt><dd>{currentDevices.filter((device) => device.approval_state === 'pending').length}</dd></div>
+            <div><dt><span className="health-icon"><Activity size={17} aria-hidden="true" /></span>Last successful sync</dt><dd>{formatAdminTime(lastSync)}</dd></div>
+            <div><dt><span className="health-icon"><Clock3 size={17} aria-hidden="true" /></span>Devices with stale data</dt><dd>{staleDeviceCount}</dd></div>
+            <div><dt><span className="health-icon"><AlertTriangle size={17} aria-hidden="true" /></span>Integration errors</dt><dd>{integrationErrors.length}</dd></div>
+            <div><dt><span className="health-icon"><Hourglass size={17} aria-hidden="true" /></span>Approval queue backlog</dt><dd>{currentDevices.filter((device) => device.approval_state === 'pending').length}</dd></div>
           </dl>
           <div className="provider-list">
             {mdmProviders.map((provider) => (
-              <div key={provider.id}><span>{provider.name}</span><span>{provider.status} · {formatAdminTime(provider.last_sync_at)}</span></div>
+              <div key={provider.id}><span><span className={`severity-dot severity-${provider.status === 'connected' ? 'low' : 'high'}`} />{provider.name}</span><span>{provider.status} · {formatAdminTime(provider.last_sync_at)}</span></div>
             ))}
           </div>
         </SectionCard>
@@ -168,8 +182,9 @@ export function DashboardPage() {
             <ul className="alert-list">
               {tenantAlerts.slice(0, 5).map((alert) => (
                 <li key={alert.id}>
-                  <span className={`severity-dot severity-${alert.severity}`} />
+                  <span className={`alert-item-icon severity-${alert.severity}`}><ShieldAlert size={17} aria-hidden="true" /></span>
                   <div><strong>{alert.title}</strong><p>{alert.message}</p><small>{formatAdminTime(alert.created_at)}</small></div>
+                  <span className={`severity-dot severity-${alert.severity}`} aria-label={`${alert.severity} severity`} />
                   {alert.device_id && <Link to={`/devices/${alert.device_id}`} aria-label={`Open ${alert.title}`}>Open</Link>}
                 </li>
               ))}

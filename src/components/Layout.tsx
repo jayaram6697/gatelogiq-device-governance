@@ -13,9 +13,10 @@ import {
   X,
 } from 'lucide-react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { useAuth } from '../auth/authContext'
 import { acknowledgeMockAlert, deviceRecords, writeAuditEvent } from '../data/deviceStore'
 import { accessPolicyRecords } from '../data/policyStore'
-import { adminUser, alerts, mdmProviders, tenants, users, workspaces } from '../data/mockData'
+import { alerts, mdmProviders, tenants, users, workspaces } from '../data/mockData'
 import type { AlertType } from '../types'
 import { formatAdminTime } from '../pages/mdmUtils'
 
@@ -40,6 +41,7 @@ function alertGroup(type: AlertType) {
 const environmentName = import.meta.env.MODE === 'production' ? 'Production' : 'Development'
 
 export function Layout() {
+  const { user, signOut } = useAuth()
   const [menuOpen, setMenuOpen] = useState(false)
   const [tenantId, setTenantId] = useState(tenants[0].id)
   const [workspaceId, setWorkspaceId] = useState(workspaces[0].id)
@@ -58,6 +60,7 @@ export function Layout() {
   const [currentTime, setCurrentTime] = useState(0)
   const location = useLocation()
   const navigate = useNavigate()
+  const visibleMenuItems = menuItems.filter((item) => item.to !== '/settings' || user?.role.permissions.includes('settings.manage'))
 
   const availableWorkspaces = workspaces.filter((workspace) => workspace.tenantId === tenantId)
   const activeTenant = tenants.find((tenant) => tenant.id === tenantId) ?? tenants[0]
@@ -132,6 +135,7 @@ export function Layout() {
   }
 
   const updateSupportMode = () => {
+    if (!user || !user.role.permissions.includes('settings.manage')) return
     if (!supportReason.trim()) {
       setSupportError('Enter a reason for changing support mode.')
       return
@@ -146,7 +150,7 @@ export function Layout() {
       reason: supportReason,
       before: { support_mode: supportMode },
       after: { support_mode: enabling, expires_in_minutes: enabling ? 30 : null },
-      metadata: { support_actor: adminUser.id },
+      metadata: { support_actor: user.id },
     })
     setSupportMode(enabling)
     setSupportUntil(enabling ? Date.now() + 30 * 60 * 1000 : null)
@@ -170,6 +174,8 @@ export function Layout() {
     supportMode ? `Privileged support mode is active until ${supportUntil ? formatAdminTime(new Date(supportUntil).toISOString()) : 'disabled'}.` : '',
   ].filter(Boolean)
 
+  if (!user) return null
+
   return (
     <div className="app-shell">
       <aside className={menuOpen ? 'sidebar open' : 'sidebar'}>
@@ -178,7 +184,7 @@ export function Layout() {
           <button className="icon-button close-menu" type="button" aria-label="Close menu" onClick={closeMenu}><X size={20} /></button>
         </div>
         <nav className="sidebar-nav" aria-label="Main navigation">
-          {menuItems.map((item) => {
+          {visibleMenuItems.map((item) => {
             const Icon = item.icon
             return <NavLink key={item.to} to={item.to} end={item.to === '/'} className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')} onClick={closeMenu}>
               <Icon size={20} aria-hidden="true" /><span>{item.label}</span>
@@ -254,19 +260,22 @@ export function Layout() {
           </div>
 
           <div className="admin-menu-anchor">
-            <button className="user-menu" type="button" aria-label="Admin user menu" aria-expanded={adminMenuOpen} onClick={() => setAdminMenuOpen((open) => !open)}>
-              <span className="avatar" aria-hidden="true">{adminUser.name.charAt(0)}</span>
-              <span className="user-copy"><strong>{adminUser.name}</strong><small>{adminUser.role.name}</small></span>
+            <button className="user-menu" type="button" aria-label="User menu" aria-expanded={adminMenuOpen} onClick={() => setAdminMenuOpen((open) => !open)}>
+              <span className="avatar" aria-hidden="true">{user.name.charAt(0)}</span>
+              <span className="user-copy"><strong>{user.name}</strong><small>{user.role.name}</small></span>
               <ChevronDown size={16} aria-hidden="true" />
             </button>
             {adminMenuOpen && <section className="admin-menu-panel" aria-label="Administrator options">
-              <strong>Privileged support access</strong>
-              <p>Time-limited to 30 minutes and recorded in the audit log.</p>
-              <label>Reason<textarea value={supportReason} onChange={(event) => { setSupportReason(event.target.value); setSupportError('') }} /></label>
-              {supportError && <p className="validation-message" role="alert">{supportError}</p>}
-              <button type="button" className={supportMode ? 'secondary-button' : 'primary-button'} onClick={updateSupportMode} disabled={!adminUser.role.permissions.includes('settings.manage')}>
-                {supportMode ? 'End support mode' : 'Enable support mode'}
-              </button>
+              {user.role.permissions.includes('settings.manage') && <>
+                <strong>Privileged support access</strong>
+                <p>Time-limited to 30 minutes and recorded in the audit log.</p>
+                <label>Reason<textarea value={supportReason} onChange={(event) => { setSupportReason(event.target.value); setSupportError('') }} /></label>
+                {supportError && <p className="validation-message" role="alert">{supportError}</p>}
+                <button type="button" className={supportMode ? 'secondary-button' : 'primary-button'} onClick={updateSupportMode}>
+                  {supportMode ? 'End support mode' : 'Enable support mode'}
+                </button>
+              </>}
+              <button type="button" className="secondary-button" onClick={() => { setAdminMenuOpen(false); signOut() }}>Sign out</button>
             </section>}
           </div>
         </header>

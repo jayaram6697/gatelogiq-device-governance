@@ -1,13 +1,13 @@
 import { useState } from 'react'
-import { useParams, useSearchParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Eye, EyeOff } from 'lucide-react'
-import { PageHeader } from '../components/PageHeader'
 import { Tabs } from '../components/Tabs'
 import { EmptyState } from '../components/EmptyState'
-import { activityEvents, adminUser, appUsage, applications, complianceRules, remoteCommands, users, workspaces } from '../data/mockData'
+import { useAuth } from '../auth/authContext'
+import { activityEvents, appUsage, applications, complianceRules, remoteCommands, users, workspaces } from '../data/mockData'
 import { deviceAuditEvents, deviceRecords, requestRemoteCommand, writeDeviceAudit } from '../data/deviceStore'
-import type { RemoteCommand } from '../types'
-import { DeviceBadges, Freshness, InfoValue, SectionCard, StateBadge } from './mdmShared'
+import type { Identifier, RemoteCommand } from '../types'
+import { DeviceBadges, Freshness, InfoValue, PlatformIcon, SectionCard, StateBadge } from './mdmShared'
 import { formatAdminTime, supportedCommandsForDevice, useScope } from './mdmUtils'
 
 const tabs = [
@@ -24,7 +24,7 @@ const tabs = [
 
 const signalNames: Record<string, string> = {
   mdm_last_seen: 'Last MDM sync',
-  entra_last_signin: 'Last identity sign-in',
+  entra_last_signin: 'Last PWA / identity sign-in',
   app_usage_last_seen: 'Last PWA / app activity',
   network_last_seen: 'Last network observation',
   vpn_last_seen: 'Last VPN observation',
@@ -33,9 +33,15 @@ const signalNames: Record<string, string> = {
   manual_last_used: 'Last admin observation',
 }
 
+type DisplayIdentifier = Pick<Identifier, 'id' | 'value' | 'source' | 'first_seen' | 'last_seen' | 'current'> & {
+  type: string
+  confidence?: string
+}
+
 export function DeviceDetailsPage() {
   const { id } = useParams()
   const { tenantId, workspaceId } = useScope()
+  const { user } = useAuth()
   const [searchParams] = useSearchParams()
   const [activeTab, setActiveTab] = useState(searchParams.get('tab') ?? 'overview')
   const [revealed, setRevealed] = useState(false)
@@ -80,10 +86,13 @@ export function DeviceDetailsPage() {
   const deviceCommands = remoteCommands.filter((command) => command.device_id === device?.device_id)
   const deviceAudit = deviceAuditEvents.filter((event) => event.target_id === device?.device_id)
   const supportedCommands = supportedCommandsForDevice(device)
-  const canRevealIdentifiers = adminUser.role.permissions.includes('identifiers.reveal')
-  const canReadAudit = adminUser.role.permissions.includes('audit.read')
+  const canRevealIdentifiers = user?.role.permissions.includes('identifiers.reveal') ?? false
+  const canReadAudit = user?.role.permissions.includes('audit.read') ?? false
+  const canIssueCommands = user?.role.permissions.includes('devices.manage') ?? false
 
-  const mask = (value: string) => value ? `${value.slice(0, 3)}••••${value.slice(-3)}` : 'Not reported'
+  const mask = (value: string) => value
+    ? value.length < 7 ? '••••' : `${value.slice(0, 3)}••••${value.slice(-3)}`
+    : 'Not reported'
   const reveal = () => {
     if (!device || !canRevealIdentifiers || !reason.trim() || !deviceRecords.find((item) => item.device_id === device.device_id && item.tenant_id === tenantId)) return
     setRevealed(true)
@@ -94,12 +103,21 @@ export function DeviceDetailsPage() {
       reason,
       before: { identifiers_revealed: false },
       after: { identifiers_revealed: true },
-      metadata: { identifier_types: device.identifiers.map((identifier) => identifier.type).join(',') },
+      metadata: {
+        identifier_types: [
+          ...(device.provider_device_id ? ['provider_id'] : []),
+          ...device.identifiers.map((identifier) => identifier.type),
+        ].join(','),
+      },
     })
     setReason('')
     setRevision((value) => value + 1)
   }
   const submitCommand = () => {
+    if (!canIssueCommands) {
+      setCommandError('Your role cannot do this')
+      return
+    }
     if (!device || !supportedCommands.includes(commandType)) {
       setCommandError('This command is not supported by the selected provider and enrollment.')
       return
@@ -112,7 +130,13 @@ export function DeviceDetailsPage() {
       setCommandError('Confirm this destructive command before submitting.')
       return
     }
-    requestRemoteCommand(device, commandType, commandReason, (commandType === 'wipe' || commandType === 'retire') && commandDualApproval)
+    requestRemoteCommand(
+      device,
+      commandType,
+      commandReason,
+      (commandType === 'wipe' || commandType === 'retire') && commandDualApproval,
+      commandConfirmed,
+    )
     setShowCommandForm(false)
     setCommandReason('')
     setCommandConfirmed(false)
@@ -144,15 +168,38 @@ export function DeviceDetailsPage() {
   if (!device) return <div className="content-card"><EmptyState title="Device not found" description="This device is unavailable in the active tenant scope." /></div>
 
   const workspace = workspaces.find((item) => item.id === device.workspace_id)
+  const identifiers: DisplayIdentifier[] = [
+    ...(device.provider_device_id ? [{
+      id: `${device.device_id}-provider-id`,
+      type: 'Provider ID',
+      value: device.provider_device_id,
+      source: device.provider,
+      first_seen: device.created_at,
+      last_seen: device.updated_at,
+      current: true,
+    }] : []),
+    ...device.identifiers,
+  ]
+  const deviceComplianceRules = complianceRules.filter((rule) => rule.platform === 'All' || rule.platform === device.OS.platform)
 
   return (
     <>
-      {supportedCommands.length > 0
-        ? <PageHeader title={device.name} actionLabel="Run command" onAction={() => setShowCommandForm(true)} />
-        : <div className="page-header"><h1>{device.name}</h1></div>}
-      <p className="page-subtitle">{device.device_id} · {device.provider} · {workspace?.name ?? 'Unknown workspace'}</p>
-      <div className="device-badges"><DeviceBadges device={device} /><StateBadge value={device.lifecycle_state} /></div>
-      <Tabs tabs={tabs} activeTab={activeTab} onChange={setActiveTab} />
+      <header className="device-header-card">
+        <div className="device-header-identity">
+          <PlatformIcon platform={device.OS.platform} />
+          <div className="device-header-copy">
+            <span className="device-header-eyebrow">{device.OS.platform} device · {device.provider}</span>
+            <h1>{device.name}</h1>
+            <p>{device.device_id} · {workspace?.name ?? 'Unknown workspace'}</p>
+            <div className="device-header-badges"><DeviceBadges device={device} /><StateBadge value={device.lifecycle_state} /></div>
+          </div>
+        </div>
+        <div className="device-header-actions">
+          <Link className="secondary-button" to={`/devices?workspaceId=${encodeURIComponent(device.workspace_id)}`}>All devices</Link>
+          {supportedCommands.length > 0 && <button className="primary-button" type="button" disabled={!canIssueCommands} title={!canIssueCommands ? 'Your role cannot do this' : undefined} onClick={() => setShowCommandForm(true)}>Run command</button>}
+        </div>
+      </header>
+      <div className="device-detail-tabs"><Tabs tabs={tabs} activeTab={activeTab} onChange={setActiveTab} /></div>
 
       <SectionCard title={tabs.find((tab) => tab.id === activeTab)?.label ?? 'Overview'} className="tab-content">
         {activeTab === 'overview' && <div className="info-grid">
@@ -167,7 +214,6 @@ export function DeviceDetailsPage() {
           <InfoValue label="Lifecycle">{device.lifecycle_state}</InfoValue>
           <InfoValue label="Approval">{device.approval_state}</InfoValue>
           <InfoValue label="Compliance">{device.compliance_state}</InfoValue>
-          <InfoValue label="Provider device ID">{device.provider_device_id}</InfoValue>
           <InfoValue label="Created">{formatAdminTime(device.created_at)}</InfoValue>
           <InfoValue label="Updated">{formatAdminTime(device.updated_at)}</InfoValue>
         </div>}
@@ -179,14 +225,11 @@ export function DeviceDetailsPage() {
             </button>
             <span className="muted-copy">Identifier reveal permission: {canRevealIdentifiers ? 'authorized' : 'not authorized'}</span>
           </div>
-          <div className="identifier-list">
-            <article><div><strong>PROVIDER ID</strong><span>{device.provider_device_id}</span></div><small>{device.provider} · provider enrollment identifier</small></article>
-          </div>
-          {device.identifiers.length ? <div className="identifier-list">
-            {device.identifiers.map((identifier) => (
+          {identifiers.length ? <div className="identifier-list">
+            {identifiers.map((identifier) => (
               <article key={identifier.id}>
                 <div><strong>{identifier.type.toUpperCase()}</strong><span>{revealed ? identifier.value : mask(identifier.value)}</span></div>
-                <small>{identifier.source} · {identifier.current ? 'Current' : 'Historical'} · {identifier.confidence} confidence · First seen {formatAdminTime(identifier.first_seen)} · Last seen {formatAdminTime(identifier.last_seen)}</small>
+                <small>{identifier.source} · {identifier.current ? 'Current' : 'Historical'}{identifier.confidence ? ` · ${identifier.confidence} confidence` : ''} · First seen {formatAdminTime(identifier.first_seen)} · Last seen {formatAdminTime(identifier.last_seen)}</small>
               </article>
             ))}
           </div> : <EmptyState title="No identifiers reported" description="The provider has not supplied identifiers for this device." />}
@@ -202,7 +245,7 @@ export function DeviceDetailsPage() {
           ))}
         </div> : <EmptyState title="No activity events" description="Device enrollment, access, compliance and network events will appear here when available." />)}
 
-        {activeTab === 'last-used' && <div className="signal-grid">
+        {activeTab === 'last-used' && (Object.entries(device.last_used_signals).length ? <div className="signal-grid">
           {Object.entries(device.last_used_signals).map(([key, signal]) => (
             <article key={key}>
               <strong>{signalNames[key] ?? key.replaceAll('_', ' ')}</strong>
@@ -212,7 +255,7 @@ export function DeviceDetailsPage() {
               <Freshness value={signal.freshness} />
             </article>
           ))}
-        </div>}
+        </div> : <EmptyState title="No last-used signals" description="No timestamp, source, or freshness information has been reported for this device." />)}
 
         {activeTab === 'applications' && (deviceUsage.length ? <div className="data-list">
           {deviceUsage.map((usage) => (
@@ -229,8 +272,8 @@ export function DeviceDetailsPage() {
             <div className="data-list">
               {deviceEvents.filter((event) => ['network_connection', 'wifi_connection', 'vpn_connection'].includes(event.type)).map((event) => (
                 <article key={event.id}>
-                  <div><strong>{event.type.replaceAll('_', ' ')}</strong><small>Source: {event.source} · {event.application_name ?? 'No application context'}</small></div>
-                  <div><span>Observed IP: Not provided</span><small>Provider-reported network type: Not reported · Network ID: {event.network_id ?? 'Not reported'} · {formatAdminTime(event.occurred_at)}</small></div>
+                  <div><strong>{event.type.replaceAll('_', ' ')}</strong><small>Source: {event.source} · Application context: {event.application_name ?? (typeof event.details.application_context === 'string' ? event.details.application_context : 'Not reported')}</small></div>
+                  <div><span>Observed IP: {typeof event.details.source_ip === 'string' ? event.details.source_ip : 'Not provided'}</span><small>Timestamp: {formatAdminTime(event.occurred_at)} · Provider-reported network type: {typeof event.details.network_type === 'string' ? event.details.network_type : 'Not reported'} · Network ID: {event.network_id ?? 'Not reported'}</small></div>
                 </article>
               ))}
             </div>
@@ -239,11 +282,14 @@ export function DeviceDetailsPage() {
 
         {activeTab === 'compliance' && <div>
           <div className="compliance-summary"><strong>Current result</strong><StateBadge value={device.compliance_state} /><span>Last evaluation: Not reported · Policy version: Not reported · Compliance freshness: Not reported</span></div>
-          <div className="data-list">
-            {complianceRules.filter((rule) => rule.platform === 'All' || rule.platform === device.OS.platform).map((rule) => (
-              <article key={rule.id}><div><strong>{rule.name}</strong><small>{rule.description} · {rule.severity} · {rule.required ? 'Required' : 'Recommended'}</small></div><span>Outcome not reported by mock provider</span></article>
+          {deviceComplianceRules.length ? <div className="data-list">
+            {deviceComplianceRules.map((rule) => (
+              <article key={rule.id}>
+                <div><strong>{rule.name}</strong><small>{rule.description}</small><small>Severity: {rule.severity} · {rule.required ? 'Required' : 'Recommended'} · Freshness: {rule.freshness_days} day(s)</small><small>Remediation: {rule.remediation_guidance}</small></div>
+                <span>Outcome not reported by mock provider</span>
+              </article>
             ))}
-          </div>
+          </div> : <EmptyState title="No applicable compliance rules" description="No compliance rules are configured for this device platform." />}
           {device.compliance_state !== 'compliant' && <p className="notice-copy">Review failed or stale provider checks and request remediation before granting access.</p>}
           {device.compliance_state === 'compliant' && <p className="muted-copy">No remediation guidance is indicated by the available provider data.</p>}
         </div>}
@@ -254,6 +300,7 @@ export function DeviceDetailsPage() {
             {deviceCommands.map((command) => (
               <article key={command.id}>
                 <div><strong>{command.command}</strong><small>Requested by {command.requested_by} · {formatAdminTime(command.requested_at)} · Reason: {command.reason}</small>
+                  <small>Confirmation: {command.confirmation ?? ((command.command === 'wipe' || command.command === 'retire') ? 'Not recorded' : 'Not required')} · Dual approval: {command.requires_dual_approval ? command.dual_approval_state ?? 'pending' : 'Not required'}</small>
                   {command.failure_reason && <small>Failure: {command.failure_reason}</small>}
                 </div>
                 <div><StateBadge value={command.status} /><small>Provider operation ID: {command.id}</small></div>
@@ -291,7 +338,7 @@ export function DeviceDetailsPage() {
         </div>
       </div>}
 
-      {showCommandForm && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setShowCommandForm(false)}>
+      {showCommandForm && canIssueCommands && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setShowCommandForm(false)}>
         <div className="modal" role="dialog" aria-modal="true" aria-labelledby="command-title">
           <h2 id="command-title">Run command</h2>
           {supportedCommands.length ? <>

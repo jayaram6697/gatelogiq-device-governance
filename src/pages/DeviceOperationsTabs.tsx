@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { EmptyState } from '../components/EmptyState'
 import { Tabs } from '../components/Tabs'
 import { StatusBadge } from '../components/StatusBadge'
+import { useAuth } from '../auth/authContext'
 import { acknowledgeMockAlert, deviceRecords, requestRemoteCommand, writeAuditEvent } from '../data/deviceStore'
 import { activityEvents, alerts, appUsage, applications, remoteCommands, users, workspaces } from '../data/mockData'
 import type { ActivityClass, RemoteCommand } from '../types'
@@ -282,6 +283,8 @@ function commandTone(status: RemoteCommand['status']) {
 
 export function RemoteCommandsTab({ requestOpen, onCloseRequest }: { requestOpen: boolean; onCloseRequest: () => void }) {
   const { tenantId, workspaceId } = useScope()
+  const { user } = useAuth()
+  const canIssueCommands = user?.role.permissions.includes('devices.manage') ?? false
   const [deviceId, setDeviceId] = useState('')
   const [commandName, setCommandName] = useState<RemoteCommand['command'] | ''>('')
   const [reason, setReason] = useState('')
@@ -292,6 +295,10 @@ export function RemoteCommandsTab({ requestOpen, onCloseRequest }: { requestOpen
   const selectedDevice = scoped.find((device) => device.device_id === deviceId)
   const supported = supportedCommandsForDevice(selectedDevice)
   const submit = () => {
+    if (!canIssueCommands) {
+      setValidationMessage('Your role cannot do this')
+      return
+    }
     if (!selectedDevice) {
       setValidationMessage('Select an enrolled device.')
       return
@@ -308,7 +315,13 @@ export function RemoteCommandsTab({ requestOpen, onCloseRequest }: { requestOpen
       setValidationMessage('Confirm the destructive command before submitting.')
       return
     }
-    requestRemoteCommand(selectedDevice, commandName as RemoteCommand['command'], reason, dualApproval)
+    requestRemoteCommand(
+      selectedDevice,
+      commandName as RemoteCommand['command'],
+      reason,
+      dualApproval,
+      confirmed,
+    )
     setReason('')
     setConfirmed(false)
     setDualApproval(false)
@@ -322,7 +335,7 @@ export function RemoteCommandsTab({ requestOpen, onCloseRequest }: { requestOpen
 
   return (
     <section className="device-tab-panel">
-      {requestOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onCloseRequest()}>
+      {requestOpen && canIssueCommands && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onCloseRequest()}>
         <div className="modal" role="dialog" aria-modal="true" aria-labelledby="remote-command-title">
           <h2 id="remote-command-title">Request remote command</h2>
           <label><span>Device</span><select value={deviceId} onChange={(event) => { setDeviceId(event.target.value); setCommandName(''); setValidationMessage('') }}>

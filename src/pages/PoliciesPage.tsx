@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { Tabs } from '../components/Tabs'
-import { adminUser, applications, users } from '../data/mockData'
+import { useAuth } from '../auth/authContext'
+import { applications, users } from '../data/mockData'
 import {
   accessPolicyRecords,
   complianceRuleRecords,
@@ -113,6 +114,7 @@ function evaluatePolicyTest(
 
 export function PoliciesPage() {
   const { tenantId, workspaceId } = useScope()
+  const { user } = useAuth()
   const [activeTab, setActiveTab] = useState('compliance')
   const [rules, setRules] = useState<ComplianceRule[]>(() => complianceRuleRecords.map((rule) => ({ ...rule })))
   const [ruleReason, setRuleReason] = useState('')
@@ -152,7 +154,7 @@ export function PoliciesPage() {
   })
   const [trackingReason, setTrackingReason] = useState('')
   const [trackingErrors, setTrackingErrors] = useState<Record<string, string>>({})
-  const canManagePolicies = adminUser.role.permissions.includes('policies.manage')
+  const canManagePolicies = user?.role.permissions.includes('policies.manage') ?? false
   const currentDevices = deviceRecords.filter((device) => device.tenant_id === tenantId && device.workspace_id === workspaceId)
   const tenantUsers = users.filter((user) => user.tenant_id === tenantId)
 
@@ -280,7 +282,7 @@ export function PoliciesPage() {
 
   return (
     <>
-      <PageHeader title="Policies" actionLabel={actionLabel} onAction={onAction} />
+      <PageHeader title="Policies" actionLabel={actionLabel} actionDisabled={!canManagePolicies} actionTitle={!canManagePolicies ? 'Your role cannot do this' : undefined} onAction={onAction} />
       <Tabs tabs={policyTabs} activeTab={activeTab} onChange={(tab) => { setActiveTab(tab); setTestChecks(null) }} />
       {!canManagePolicies && <p className="error-state" role="alert">You do not have permission to change policies.</p>}
 

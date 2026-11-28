@@ -3,8 +3,8 @@ import type { FormEvent, ReactNode } from 'react'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { Tabs } from '../components/Tabs'
+import { useAuth } from '../auth/authContext'
 import {
-  adminUser,
   applications,
   enrollmentPortalSettings,
   enrollmentRequests,
@@ -56,6 +56,7 @@ function DataState({ loading, error, empty, children }: { loading: boolean; erro
 
 export function SettingsPage() {
   const { tenantId, workspaceId } = useScope()
+  const { user } = useAuth()
   const [activeTab, setActiveTab] = useState('tenants')
   const [loaded, setLoaded] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
@@ -75,7 +76,7 @@ export function SettingsPage() {
   })
   const [portalReason, setPortalReason] = useState('')
   const [portalError, setPortalError] = useState('')
-  const canManage = adminUser.role.permissions.includes('settings.manage')
+  const canManage = user?.role.permissions.includes('settings.manage') ?? false
   const tenantUsers = users.filter((user) => user.tenant_id === tenantId)
   const tenantApps = applications.filter((application) => application.workspace_ids?.includes(workspaceId) ?? true)
   const input = (key: string) => form[key] ?? ''
@@ -445,7 +446,7 @@ export function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="Settings" actionLabel={addLabel} onAction={() => openAddForm(activeTab === 'people' ? 'user' : 'default')} />
+      <PageHeader title="Settings" actionLabel={addLabel} actionDisabled={!canManage} actionTitle={!canManage ? 'Your role cannot do this' : undefined} onAction={() => openAddForm(activeTab === 'people' ? 'user' : 'default')} />
       <Tabs tabs={settingsTabs} activeTab={activeTab} onChange={(tab) => { setActiveTab(tab); setFormErrors({}) }} />
       {!canManage && <p className="error-state" role="alert">Settings management permission is required for changes.</p>}
       <section className="settings-panel" data-revision={revision}>

@@ -1,11 +1,13 @@
 import { Fragment, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Search, SlidersHorizontal, X } from 'lucide-react'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { Tabs } from '../components/Tabs'
-import { adminUser, appUsage, mdmProviders, users, workspaces } from '../data/mockData'
+import { appUsage, mdmProviders, users, workspaces } from '../data/mockData'
 import { deviceRecords, updateDeviceRecord, writeDeviceAudit } from '../data/deviceStore'
-import { StateBadge } from './mdmShared'
+import { useAuth } from '../auth/authContext'
+import { PlatformIcon, StateBadge } from './mdmShared'
 import { formatAdminTime, PAGE_REFERENCE_TIME, scopedDevices, useScope } from './mdmUtils'
 import { ActivityTrackingTab, RemoteCommandsTab } from './DeviceOperationsTabs'
 
@@ -13,6 +15,9 @@ type DeviceAction = 'Approve' | 'Reject' | 'Suspend' | 'Revoke' | 'Export select
 
 export function DevicesPage() {
   const { tenantId, workspaceId } = useScope()
+  const { user } = useAuth()
+  const navigate = useNavigate()
+  const canManageDevices = user?.role.permissions.includes('devices.manage') ?? false
   const [params] = useSearchParams()
   const queryWorkspace = params.get('workspaceId')
   const availableWorkspaceIds = workspaces.filter((workspace) => workspace.tenantId === tenantId).map((workspace) => workspace.id)
@@ -25,6 +30,7 @@ export function DevicesPage() {
   const [confirmed, setConfirmed] = useState(false)
   const [, setRevision] = useState(0)
   const [search, setSearch] = useState('')
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(false)
   const [activeTab, setActiveTab] = useState('inventory')
   const [activityLoading, setActivityLoading] = useState(false)
   const [commandRequestOpen, setCommandRequestOpen] = useState(false)
@@ -71,7 +77,7 @@ export function DevicesPage() {
   const toggleAll = () => setSelected(selected.length === filtered.length ? [] : filtered.map((device) => device.device_id))
 
   const confirmAction = () => {
-    if (!action || !reason.trim() || !confirmed) return
+    if (!action || !reason.trim() || !confirmed || !canManageDevices) return
     const selectedDevices = deviceRecords.filter((device) =>
       selected.includes(device.device_id) &&
       device.tenant_id === tenantId &&
@@ -123,13 +129,41 @@ export function DevicesPage() {
     setRevision((value) => value + 1)
   }
 
-  const exportAllowed = adminUser.role.permissions.includes('devices.manage')
+  const exportAllowed = canManageDevices
   const integrationUnavailable = mdmProviders.some((provider) =>
     provider.status !== 'connected' && scoped.some((device) => device.provider === provider.name),
   )
   const staleInventory = scoped.some((device) => device.last_used_mdm.freshness === 'stale')
   const assignedName = (id: string | null) => users.find((user) => user.id === id)?.name ?? 'Unassigned'
   const lifecycleOptions = ['active', 'pending', 'suspended', 'retired', 'quarantined', 'lost', 'stolen']
+  const primaryFilterKeys: (keyof typeof filters)[] = ['lifecycle', 'approval', 'compliance']
+  const filterDefinitions: { key: keyof typeof filters; label: string; options: string[] }[] = [
+    { key: 'lifecycle', label: 'Lifecycle', options: lifecycleOptions },
+    { key: 'approval', label: 'Approval', options: ['approved', 'pending', 'rejected', 'revoked'] },
+    { key: 'compliance', label: 'Compliance', options: ['compliant', 'warning', 'noncompliant', 'unknown'] },
+    { key: 'platform', label: 'Platform', options: ['iOS', 'Android', 'Windows'] },
+    { key: 'provider', label: 'Provider', options: [...new Set(deviceRecords.map((device) => device.provider))] },
+    { key: 'ownership', label: 'Ownership', options: ['company', 'personal', 'shared', 'unknown'] },
+    { key: 'assigned', label: 'Assigned user', options: users.map((person) => person.id) },
+    { key: 'activity', label: 'Activity class', options: ['Active Today', 'Recently Active', 'Inactive', 'Dormant', 'Never Used', 'Unknown'] },
+    { key: 'applicationId', label: 'Application', options: [...new Set(appUsage.map((usage) => usage.application_id))] },
+  ]
+  const renderFilter = ({ key, label, options }: (typeof filterDefinitions)[number]) => (
+    <label key={key}>
+      <span>{label}</span>
+      <select value={filters[key]} onChange={(event) => setFilter(key, event.target.value)}>
+        <option value="all">All</option>
+        {options.map((option) => {
+          const text = key === 'assigned'
+            ? users.find((person) => person.id === option)?.name ?? option
+            : key === 'applicationId'
+              ? appUsage.find((usage) => usage.application_id === option)?.application_name ?? option
+              : option
+          return <option key={option} value={option}>{text}</option>
+        })}
+      </select>
+    </label>
+  )
   const detailPath = (deviceId: string, tab?: string) => {
     const device = deviceRecords.find((item) => item.device_id === deviceId)
     const params = new URLSearchParams()
@@ -143,14 +177,15 @@ export function DevicesPage() {
       <PageHeader
         title="Devices"
         actionLabel={activeTab === 'inventory' ? 'Export selected' : activeTab === 'activity' ? 'Refresh activity' : 'New command'}
-        actionDisabled={activeTab === 'inventory' && (!selected.length || !exportAllowed)}
+        actionDisabled={activeTab === 'inventory' ? (!selected.length || !exportAllowed) : activeTab === 'commands' && !canManageDevices}
+        actionTitle={activeTab !== 'activity' && !canManageDevices ? 'Your role cannot do this' : undefined}
         onAction={() => {
           if (activeTab === 'inventory') setAction('Export selected')
           else if (activeTab === 'activity') {
             setActivityLoading(true)
             window.setTimeout(() => setActivityLoading(false), 350)
           }
-          else setCommandRequestOpen(true)
+          else if (canManageDevices) setCommandRequestOpen(true)
         }}
       />
       <Tabs
@@ -167,41 +202,43 @@ export function DevicesPage() {
       {integrationUnavailable && <div className="error-state" role="alert">Provider integration unavailable. Inventory may be incomplete; check provider settings before taking action.</div>}
       {staleInventory && <p className="scope-note">Partial inventory warning: some provider device data is stale.</p>}
       <div className="filter-toolbar">
-        <label className="device-search">Search devices<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, ID or serial" /></label>
-        <div className="filter-bar" aria-label="Device filters">
-          {([
-            ['lifecycle', 'Lifecycle', lifecycleOptions],
-            ['approval', 'Approval', ['approved', 'pending', 'rejected', 'revoked']],
-            ['compliance', 'Compliance', ['compliant', 'warning', 'noncompliant', 'unknown']],
-            ['platform', 'Platform', ['iOS', 'Android', 'Windows']],
-            ['provider', 'Provider', [...new Set(deviceRecords.map((device) => device.provider))]],
-            ['ownership', 'Ownership', ['company', 'personal', 'shared', 'unknown']],
-            ['assigned', 'Assigned user', users.map((user) => user.id)],
-            ['activity', 'Activity class', ['Active Today', 'Recently Active', 'Inactive', 'Dormant', 'Never Used', 'Unknown']],
-            ['applicationId', 'Application', [...new Set(appUsage.map((usage) => usage.application_id))]],
-          ] as const).map(([key, label, options]) => (
-            <label key={key}><span>{label}</span><select value={filters[key as keyof typeof filters]} onChange={(event) => setFilter(key as keyof typeof filters, event.target.value)}>
-              <option value="all">All</option>
-              {options.map((option) => {
-                const text = key === 'assigned'
-                  ? users.find((user) => user.id === option)?.name ?? option
-                  : key === 'applicationId'
-                    ? appUsage.find((usage) => usage.application_id === option)?.application_name ?? option
-                    : option
-                return <option key={option} value={option}>{text}</option>
-              })}
-            </select></label>
-          ))}
-          <label><span>Last activity from</span><input type="date" value={filters.lastFrom} onChange={(event) => setFilter('lastFrom', event.target.value)} /></label>
-          <label><span>Last activity to</span><input type="date" value={filters.lastTo} onChange={(event) => setFilter('lastTo', event.target.value)} /></label>
+        <label className="device-search">
+          <span className="sr-only">Search devices</span>
+          <span className="device-search-field"><Search size={17} aria-hidden="true" /><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search devices" /></span>
+        </label>
+        <div className="device-main-filters" aria-label="Main device filters">
+          {filterDefinitions.filter(({ key }) => primaryFilterKeys.includes(key)).map(renderFilter)}
+          <button type="button" className="more-filters-button" aria-expanded={moreFiltersOpen} aria-controls="device-more-filters" onClick={() => setMoreFiltersOpen(true)}>
+            <SlidersHorizontal size={17} aria-hidden="true" />More filters
+          </button>
         </div>
       </div>
+      {moreFiltersOpen && <div className="filters-drawer-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setMoreFiltersOpen(false)}>
+        <aside className="filters-drawer" id="device-more-filters" role="dialog" aria-modal="true" aria-labelledby="more-filters-title">
+          <div className="filters-drawer-heading">
+            <div><h2 id="more-filters-title">More filters</h2><p>Refine the inventory by provider, assignment, activity, and date.</p></div>
+            <button type="button" className="icon-button" aria-label="Close filters" onClick={() => setMoreFiltersOpen(false)}><X size={19} /></button>
+          </div>
+          <div className="filters-drawer-fields">
+            {filterDefinitions.filter(({ key }) => !primaryFilterKeys.includes(key)).map(renderFilter)}
+            <label><span>Last activity from</span><input type="date" value={filters.lastFrom} onChange={(event) => setFilter('lastFrom', event.target.value)} /></label>
+            <label><span>Last activity to</span><input type="date" value={filters.lastTo} onChange={(event) => setFilter('lastTo', event.target.value)} /></label>
+          </div>
+          <div className="filters-drawer-actions">
+            <button type="button" className="secondary-button" onClick={() => setFilters({
+              lifecycle: 'all', approval: 'all', compliance: 'all', platform: 'all', provider: 'all',
+              ownership: 'all', assigned: 'all', activity: 'all', applicationId: 'all', lastFrom: '', lastTo: '',
+            })}>Clear filters</button>
+            <button type="button" className="primary-button" onClick={() => setMoreFiltersOpen(false)}>Show {filtered.length} devices</button>
+          </div>
+        </aside>
+      </div>}
 
       {selected.length > 0 && <div className="bulk-bar">
         <strong>{selected.length} selected</strong>
-        <button type="button" onClick={() => setAction('Suspend')}>Suspend</button>
-        <button type="button" onClick={() => setAction('Revoke')}>Revoke</button>
-        <button type="button" disabled={!exportAllowed} onClick={() => setAction('Export selected')}>Export selected</button>
+        <button type="button" disabled={!canManageDevices} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={() => setAction('Suspend')}>Suspend</button>
+        <button type="button" disabled={!canManageDevices} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={() => setAction('Revoke')}>Revoke</button>
+        <button type="button" disabled={!exportAllowed} title={!exportAllowed ? 'Your role cannot do this' : undefined} onClick={() => setAction('Export selected')}>Export selected</button>
       </div>}
 
       {filtered.length === 0 ? <div className="content-card"><EmptyState title="No devices found" description="No devices match these filters. Change or clear the filters and try again." /></div> : (
@@ -209,7 +246,7 @@ export function DevicesPage() {
           <table className="device-inventory-table">
             <thead><tr>
               <th><input type="checkbox" checked={selected.length === filtered.length && filtered.length > 0} onChange={toggleAll} aria-label="Select all filtered devices" /></th>
-              <th>Device name</th><th>Lifecycle</th><th className="device-optional optional-platform">Platform / model</th><th className="device-optional optional-assigned">Assigned user</th><th className="device-optional optional-workspace">Workspace</th><th className="device-optional optional-ownership">Ownership</th><th>Approval</th><th>Compliance</th><th className="device-optional optional-mdm">MDM sync age</th><th className="device-optional optional-activity">Last PWA activity</th><th className="device-optional optional-ip">Last observed IP</th><th>Actions</th>
+              <th>Device name</th><th>Lifecycle</th><th className="device-optional optional-platform">Platform / model</th><th className="device-optional optional-assigned">Assigned user</th><th className="device-optional optional-workspace">Workspace</th><th className="device-optional optional-ownership">Ownership</th><th>Approval</th><th>Compliance</th><th className="device-optional optional-mdm">MDM sync age</th><th className="device-optional optional-activity">Last PWA activity</th><th className="device-optional optional-ip">Last observed IP</th><th className="device-actions-column">Actions</th>
             </tr></thead>
             <tbody>{filtered.map((device) => {
               const workspace = workspaces.find((item) => item.id === device.workspace_id)
@@ -219,7 +256,10 @@ export function DevicesPage() {
                 <Fragment key={device.device_id}>
                 <tr key={device.device_id}>
                   <td><input type="checkbox" checked={selected.includes(device.device_id)} onChange={() => toggleDevice(device.device_id)} aria-label={`Select ${device.name}`} /></td>
-                  <td className="device-name-cell"><Link className="device-link" to={detailPath(device.device_id)}>{device.name}</Link><small className="table-subtext">{device.device_id}</small><button type="button" className="device-more-toggle" aria-expanded={expandedDeviceId === device.device_id} aria-controls={`more-${device.device_id}`} onClick={() => setExpandedDeviceId((current) => current === device.device_id ? null : device.device_id)}>{expandedDeviceId === device.device_id ? 'Hide details' : 'More details'}</button></td>
+                  <td className="device-name-cell">
+                    <span className="device-name-line"><PlatformIcon platform={device.OS.platform} /><span><Link className="device-link" to={detailPath(device.device_id)}>{device.name}</Link><small className="table-subtext">{device.device_id}</small></span></span>
+                    <button type="button" className="device-more-toggle" aria-expanded={expandedDeviceId === device.device_id} aria-controls={`more-${device.device_id}`} onClick={() => setExpandedDeviceId((current) => current === device.device_id ? null : device.device_id)}>{expandedDeviceId === device.device_id ? 'Hide details' : 'More details'}</button>
+                  </td>
                   <td><StateBadge value={device.lifecycle_state} /></td>
                   <td className="device-optional optional-platform">{device.OS.name} {device.OS.version}<small className="table-subtext">{device.OS.platform} · build {device.OS.build}</small></td>
                   <td className="device-optional optional-assigned">{assignedName(device.assigned_user_id)}</td>
@@ -231,14 +271,16 @@ export function DevicesPage() {
                   <td className="device-optional optional-activity">{formatAdminTime(device.last_used_app_usage.last_used_at)}<small className="table-subtext">Source: {device.last_used_app_usage.source} · {device.last_used_app_usage.freshness}</small></td>
                   <td className="device-optional optional-ip" title="IP data is permission-controlled and not included in this mock inventory">Not available</td>
                   <td className="row-actions">
+                    <div className="row-actions-inner">
                     <Link to={detailPath(device.device_id)}>Details</Link>
                     {device.approval_state === 'pending' && <>
-                      <button type="button" onClick={() => { setSelected([device.device_id]); setAction('Approve') }}>Approve</button>
-                      <button type="button" onClick={() => { setSelected([device.device_id]); setAction('Reject') }}>Reject</button>
+                      <button type="button" disabled={!canManageDevices} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={() => { setSelected([device.device_id]); setAction('Approve') }}>Approve</button>
+                      <button type="button" disabled={!canManageDevices} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={() => { setSelected([device.device_id]); setAction('Reject') }}>Reject</button>
                     </>}
-                    {mdmProviders.find((provider) => provider.name === device.provider)?.capabilities.remote_commands && <Link to={detailPath(device.device_id, 'commands')}>Command</Link>}
-                    <button type="button" onClick={() => { setSelected([device.device_id]); setAction('Suspend') }}>Suspend</button>
-                    <button type="button" onClick={() => { setSelected([device.device_id]); setAction('Revoke') }}>Revoke</button>
+                    {mdmProviders.find((provider) => provider.name === device.provider)?.capabilities.remote_commands && <button type="button" disabled={!canManageDevices} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={() => canManageDevices && navigate(detailPath(device.device_id, 'commands'))}>Command</button>}
+                    <button type="button" disabled={!canManageDevices} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={() => { setSelected([device.device_id]); setAction('Suspend') }}>Suspend</button>
+                    <button type="button" disabled={!canManageDevices} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={() => { setSelected([device.device_id]); setAction('Revoke') }}>Revoke</button>
+                    </div>
                   </td>
                 </tr>
                 {expandedDeviceId === device.device_id && <tr className="device-more-row" id={`more-${device.device_id}`} key={`more-${device.device_id}`}>
@@ -267,7 +309,7 @@ export function DevicesPage() {
           <label className="confirm-check"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />I confirm this action.</label>
           <div className="modal-actions">
             <button type="button" onClick={() => { setAction(''); setReason(''); setConfirmed(false) }}>Cancel</button>
-            <button className="primary-button" type="button" disabled={!reason.trim() || !confirmed || !selected.length || (action === 'Export selected' && !exportAllowed)} onClick={confirmAction}>Confirm</button>
+            <button className="primary-button" type="button" disabled={!canManageDevices || !reason.trim() || !confirmed || !selected.length || (action === 'Export selected' && !exportAllowed)} onClick={confirmAction}>Confirm</button>
           </div>
         </div>
       </div>}

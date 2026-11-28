@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { Tabs } from '../components/Tabs'
-import { adminUser, applications, appUsage, devices, mdmProviders, remoteCommands, tenants, users, workspaces } from '../data/mockData'
+import { useAuth } from '../auth/authContext'
+import { applications, appUsage, devices, mdmProviders, remoteCommands, tenants, users, workspaces } from '../data/mockData'
 import { deviceAuditEvents, writeAuditEvent } from '../data/deviceStore'
 import type { AuditEvent, Device } from '../types'
 import { useScope } from './mdmUtils'
@@ -233,6 +234,7 @@ function rowsForReport(reportId: string, scopedDevices: Device[]): ReportData {
 
 export function AuditReportsPage() {
   const { tenantId, workspaceId } = useScope()
+  const { user } = useAuth()
   const [activeTab, setActiveTab] = useState('audit')
   const [loaded, setLoaded] = useState(false)
   const [filters, setFilters] = useState<AuditFilters>({
@@ -255,9 +257,9 @@ export function AuditReportsPage() {
   const [exportedNote, setExportedNote] = useState('')
   const [filterError, setFilterError] = useState('')
   const [revision, setRevision] = useState(0)
-  const canReadAudit = adminUser.role.permissions.includes('audit.read')
-  const canExport = adminUser.role.permissions.includes('reports.create') && canReadAudit
-  const canViewAllTenants = adminUser.role.permissions.includes('tenants.manage')
+  const canReadAudit = user?.role.permissions.includes('audit.read') ?? false
+  const canExport = (user?.role.permissions.includes('reports.create') ?? false) && canReadAudit
+  const canViewAllTenants = user?.role.permissions.includes('tenants.manage') ?? false
   const auditTenants = canViewAllTenants ? tenants : tenants.filter((tenant) => tenant.id === tenantId)
   const auditWorkspaces = workspaces.filter((workspace) => workspace.tenant_id === filters.tenantId)
   const auditUsers = users.filter((user) => user.tenant_id === filters.tenantId)
@@ -333,7 +335,7 @@ export function AuditReportsPage() {
       setExportError('Enter a reason for exporting these records.')
       return
     }
-    const watermark = `GateLogiq · ${adminUser.name} · ${new Date().toISOString()} · CONFIDENTIAL`
+    const watermark = `GateLogiq · ${user?.name ?? 'Unknown user'} · ${new Date().toISOString()} · CONFIDENTIAL`
     if (exportRequest.report) {
       const report = exportRequest.report
       const body = [
