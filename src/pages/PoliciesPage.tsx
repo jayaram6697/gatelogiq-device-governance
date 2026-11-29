@@ -3,7 +3,7 @@ import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { Tabs } from '../components/Tabs'
 import { useAuth } from '../auth/authContext'
-import { applications, users } from '../data/mockData'
+import { applications, users, workspaces } from '../data/mockData'
 import {
   accessPolicyRecords,
   complianceRuleRecords,
@@ -72,12 +72,17 @@ function evaluatePolicyTest(
   const rule = policy.tenant_id === device.tenant_id && policy.workspace_id === device.workspace_id
     ? policy
     : accessPolicyRecords.find((item) => item.tenant_id === device.tenant_id && item.workspace_id === device.workspace_id) ?? policy
+  const hasWorkspaceMembership = user.workspace_id === device.workspace_id || workspaces.some((workspace) =>
+    workspace.id === device.workspace_id &&
+    workspace.tenant_id === user.tenant_id &&
+    workspace.user_ids?.includes(user.id),
+  )
   const providerSyncAge = device.last_used_mdm.observed_at
     ? (PAGE_REFERENCE_TIME - new Date(device.last_used_mdm.observed_at).getTime()) / 86_400_000
     : Number.POSITIVE_INFINITY
   const checkResults: TestCheck[] = [
     { label: 'Authenticated user is active', passed: user.status === 'active', reasonCode: user.status === 'active' ? '' : user.status === 'disabled' ? 'USER_DISABLED' : 'USER_UNAUTHENTICATED' },
-    { label: 'Tenant/workspace membership is valid', passed: user.tenant_id === device.tenant_id && user.workspace_id === device.workspace_id, reasonCode: 'TENANT_WORKSPACE_MISMATCH' },
+    { label: 'Tenant/workspace membership is valid', passed: user.tenant_id === device.tenant_id && hasWorkspaceMembership, reasonCode: 'TENANT_WORKSPACE_MISMATCH' },
     {
       label: 'Application is active and enabled for scope',
       passed: rule.enabled && rule.tenant_id === device.tenant_id && rule.workspace_id === device.workspace_id &&

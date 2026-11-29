@@ -1463,6 +1463,50 @@
   font-weight: 700;
 }
 
+.settings-modal .settings-workspace-fieldset {
+  gap: 10px;
+}
+
+.settings-workspace-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+}
+
+.settings-modal .settings-workspace-option {
+  min-width: 0;
+  min-height: 42px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  color: var(--text);
+  background: var(--surface);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.settings-modal .settings-workspace-option.selected {
+  border-color: var(--primary);
+  background: var(--primary-light);
+}
+
+.settings-modal .settings-workspace-option input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  flex: 0 0 18px;
+  margin: 0;
+}
+
+.settings-modal .settings-workspace-option:focus-within {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .settings-modal .check-field,
 .enrollment-settings-card .check-field {
   display: flex;
@@ -6077,5 +6121,75 @@ small {
 
   .audit-reports-page .standard-report-heading {
     flex-direction: column;
+  }
+}
+
+body {
+  font-size: 15px;
+}
+
+h1,
+.page-header h1 {
+  font-size: 26px !important;
+  line-height: 1.2;
+}
+
+h2,
+h3 {
+  font-size: 18px !important;
+  line-height: 1.35;
+}
+
+label,
+label span {
+  font-size: 15px !important;
+}
+
+input:not([type="checkbox"]):not([type="radio"]),
+select,
+textarea,
+button,
+.nav-item {
+  font-size: 15px !important;
+}
+
+small {
+  font-size: 13px !important;
+}
+
+.content-card,
+.mdm-card,
+.dashboard-panel,
+.metric-card,
+.approval-item,
+.approval-detail,
+.operation-card,
+.policy-panel,
+.table-card,
+.modal,
+.login-card,
+.notification-panel,
+.admin-menu-panel,
+.standard-report-card,
+.settings-subsection,
+.enrollment-settings-card,
+.alert-row,
+.audit-filters,
+.audit-integrity-bar,
+.compliance-rule-editor,
+.policy-subsection,
+.device-test-tool {
+  border-radius: 16px;
+}
+
+@media (min-width: 1200px) {
+  .compliance-rule-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1199px) {
+  .compliance-rule-list {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

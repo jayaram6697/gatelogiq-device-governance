@@ -63,6 +63,7 @@ export function SettingsPage() {
   const [formKind, setFormKind] = useState('default')
   const [form, setForm] = useState<Record<string, string>>({})
   const [selectedValues, setSelectedValues] = useState<string[]>([])
+  const [selectedWorkspaceIds, setSelectedWorkspaceIds] = useState<string[]>([])
   const [formErrors, setFormErrors] = useState<Record<string, string>>({})
   const [submitting, setSubmitting] = useState(false)
   const [selectedUsers, setSelectedUsers] = useState<string[]>([])
@@ -78,6 +79,7 @@ export function SettingsPage() {
   const [portalError, setPortalError] = useState('')
   const canManage = user?.role.permissions.includes('settings.manage') ?? false
   const tenantUsers = users.filter((user) => user.tenant_id === tenantId)
+  const tenantWorkspaces = workspaces.filter((workspace) => workspace.tenant_id === tenantId)
   const tenantApps = applications.filter((application) => application.workspace_ids?.includes(workspaceId) ?? true)
   const input = (key: string) => form[key] ?? ''
   const setField = (key: string, value: string) => {
@@ -99,6 +101,7 @@ export function SettingsPage() {
     setFormKind(kind)
     setForm({})
     setSelectedValues([])
+    setSelectedWorkspaceIds(kind === 'user' && tenantWorkspaces.some((workspace) => workspace.id === workspaceId) ? [workspaceId] : [])
     setSelectedUsers([])
     setFormErrors({})
     setModalOpen(true)
@@ -130,7 +133,7 @@ export function SettingsPage() {
       if (!input('name').trim()) errors.name = 'Enter a user name.'
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input('email'))) errors.email = 'Enter a valid email address.'
       if (!roles.some((role) => role.id === input('role_id'))) errors.role_id = 'Select a role.'
-      if (!workspaces.some((workspace) => workspace.id === (input('workspace_id') || workspaceId) && workspace.tenant_id === tenantId)) errors.workspace_id = 'Select a workspace in the active tenant.'
+      if (!tenantWorkspaces.some((workspace) => selectedWorkspaceIds.includes(workspace.id))) errors.workspaces = 'Select at least one workspace in the active tenant.'
       if (users.some((user) => user.email.toLowerCase() === input('email').trim().toLowerCase())) errors.email = 'A user with this email already exists.'
     } else if (activeTab === 'applications') {
       if (!input('name').trim()) errors.name = 'Enter an application name.'
@@ -194,7 +197,9 @@ export function SettingsPage() {
         writeAuditEvent({ tenant_id: tenantId, workspace_id: workspaceId, action: 'role.update', target_type: 'role', target_id: role.id, reason, after: { name: role.name, permissions: role.permissions.join(',') }, metadata: {} })
       } else if (activeTab === 'people') {
         const role = roles.find((item) => item.id === input('role_id'))
-        if (role) {
+        const assignedWorkspaces = tenantWorkspaces.filter((workspace) => selectedWorkspaceIds.includes(workspace.id))
+        const primaryWorkspace = assignedWorkspaces.find((workspace) => workspace.id === workspaceId) ?? assignedWorkspaces[0]
+        if (role && primaryWorkspace) {
           const user = {
             id: makeId('user', input('email')),
             name: input('name').trim(),
@@ -202,11 +207,15 @@ export function SettingsPage() {
             role_id: role.id,
             role,
             tenant_id: tenantId,
-            workspace_id: input('workspace_id'),
+            workspace_id: primaryWorkspace.id,
             status: 'active' as const,
           }
           users.push(user)
-          writeAuditEvent({ tenant_id: tenantId, workspace_id: user.workspace_id, action: 'user.update', target_type: 'user', target_id: user.id, reason, after: { email: user.email, role_id: role.id, status: user.status }, metadata: {} })
+          assignedWorkspaces.forEach((workspace) => {
+            workspace.user_ids = [...new Set([...(workspace.user_ids ?? []), user.id])]
+          })
+          const assignedWorkspaceIds = assignedWorkspaces.map((workspace) => workspace.id).join(',')
+          writeAuditEvent({ tenant_id: tenantId, workspace_id: user.workspace_id, action: 'user.update', target_type: 'user', target_id: user.id, reason, after: { email: user.email, role_id: role.id, status: user.status, workspace_ids: assignedWorkspaceIds }, metadata: { workspace_ids: assignedWorkspaceIds } })
         }
       } else if (activeTab === 'applications') {
         const application = {
@@ -344,7 +353,11 @@ export function SettingsPage() {
     people: <DataState loading={!loaded} error={!Array.isArray(users) || !Array.isArray(roles) ? 'User and role records could not be loaded.' : ''} empty={!tenantUsers.length && !roles.length}>
       <section className="settings-subsection"><div className="settings-section-heading"><h2>Users</h2><button className="secondary-button" type="button" onClick={() => openAddForm('user')}>Add user</button></div>
         {tenantUsers.length ? <div className="table-card"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Workspace</th><th>Status</th></tr></thead><tbody>
-          {tenantUsers.map((user) => <tr key={user.id}><td>{user.name}</td><td>{user.email}</td><td>{user.role.name}</td><td>{workspaces.find((workspace) => workspace.id === user.workspace_id)?.name ?? user.workspace_id}</td><td>{user.status}</td></tr>)}
+          {tenantUsers.map((user) => {
+            const assignedWorkspaceNames = tenantWorkspaces.filter((workspace) => workspace.user_ids?.includes(user.id)).map((workspace) => workspace.name).join(', ')
+            const workspaceSummary = assignedWorkspaceNames || workspaces.find((workspace) => workspace.id === user.workspace_id)?.name || user.workspace_id
+            return <tr key={user.id}><td>{user.name}</td><td>{user.email}</td><td>{user.role.name}</td><td>{workspaceSummary}</td><td>{user.status}</td></tr>
+          })}
         </tbody></table></div> : <EmptyState title="No users" description="Invite a user to this tenant." />}
       </section>
       <section className="settings-subsection"><div className="settings-section-heading"><h2>Roles</h2><button className="secondary-button" type="button" onClick={() => openAddForm('role')}>Add role</button></div>
@@ -415,7 +428,26 @@ export function SettingsPage() {
       <label>Full name<input value={input('name')} onChange={(event) => setField('name', event.target.value)} required /></label>
       <label>Email<input type="email" value={input('email')} onChange={(event) => setField('email', event.target.value)} required /></label>
       <label>Role<select value={input('role_id')} onChange={(event) => setField('role_id', event.target.value)}><option value="">Select a role</option>{roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}</select></label>
-      <label>Workspace<select value={input('workspace_id') || workspaceId} onChange={(event) => setField('workspace_id', event.target.value)}>{workspaces.filter((workspace) => workspace.tenant_id === tenantId).map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}</select></label>
+      <fieldset className="settings-workspace-fieldset">
+        <legend>Workspaces</legend>
+        <div className="settings-workspace-options">
+          {tenantWorkspaces.map((workspace) => {
+            const selected = selectedWorkspaceIds.includes(workspace.id)
+            return <label className={selected ? 'settings-workspace-option selected' : 'settings-workspace-option'} key={workspace.id}>
+              <input
+                type="checkbox"
+                checked={selected}
+                onChange={(event) => setSelectedWorkspaceIds((current) =>
+                  event.target.checked
+                    ? [...current, workspace.id]
+                    : current.filter((workspaceId) => workspaceId !== workspace.id),
+                )}
+              />
+              <span>{workspace.name}</span>
+            </label>
+          })}
+        </div>
+      </fieldset>
     </>
     if (activeTab === 'applications') return <>
       <label>Application name<input value={input('name')} onChange={(event) => setField('name', event.target.value)} required /></label>
@@ -457,7 +489,14 @@ export function SettingsPage() {
       {modalOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setModalOpen(false)}>
         <form className="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-form-title" onSubmit={handleSubmit}>
           <h2 id="settings-form-title">{formKind === 'role' ? 'Add role' : addLabel}</h2>
-          {activeTab === 'people' && <label>Record type<select value={formKind} onChange={(event) => { setFormKind(event.target.value); setForm({}); setSelectedValues([]); setFormErrors({}) }}><option value="user">User</option><option value="role">Role</option></select></label>}
+          {activeTab === 'people' && <label>Record type<select value={formKind} onChange={(event) => {
+            const nextKind = event.target.value
+            setFormKind(nextKind)
+            setForm({})
+            setSelectedValues([])
+            setSelectedWorkspaceIds(nextKind === 'user' && tenantWorkspaces.some((workspace) => workspace.id === workspaceId) ? [workspaceId] : [])
+            setFormErrors({})
+          }}><option value="user">User</option><option value="role">Role</option></select></label>}
           {renderModalFields()}
           <label>Reason for change<textarea value={input('reason')} onChange={(event) => setField('reason', event.target.value)} required /></label>
           {Object.entries(formErrors).map(([field, message]) => message && <p className="validation-message" role="alert" key={field}>{message}</p>)}
