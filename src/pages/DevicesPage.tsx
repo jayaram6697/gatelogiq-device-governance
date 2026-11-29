@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Search, SlidersHorizontal, X } from 'lucide-react'
+import { ClipboardCheck, MonitorSmartphone, Search, ShieldAlert, SlidersHorizontal, X } from 'lucide-react'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { Tabs } from '../components/Tabs'
@@ -51,6 +51,8 @@ export function DevicesPage() {
   const scoped = queryWorkspace === 'all'
     ? deviceRecords.filter((device) => device.tenant_id === tenantId)
     : scopedDevices(deviceRecords, tenantId, effectiveWorkspace)
+  const pendingApprovalCount = scoped.filter((device) => device.approval_state === 'pending').length
+  const nonCompliantCount = scoped.filter((device) => device.compliance_state === 'noncompliant').length
   const trendStartAgeDays = params.get('trendStartAgeDays')
   const trendBucketSizeDays = params.get('trendBucketSizeDays')
   const trendBucket = trendStartAgeDays !== null && trendBucketSizeDays !== null
@@ -189,7 +191,7 @@ export function DevicesPage() {
     <>
       <PageHeader
         title="Devices"
-        actionLabel={activeTab === 'inventory' ? selected.length ? 'Export selected' : 'Select devices to export' : activeTab === 'activity' ? 'Refresh activity' : 'New command'}
+        actionLabel={activeTab === 'inventory' ? 'Export selected' : activeTab === 'activity' ? 'Refresh activity' : 'New command'}
         actionDisabled={activeTab === 'inventory' ? (!selected.length || !exportAllowed) : activeTab === 'commands' && !canManageDevices}
         actionTitle={activeTab === 'inventory' && !selected.length ? 'Select at least one device to enable export' : activeTab !== 'activity' && !canManageDevices ? 'Your role cannot do this' : undefined}
         onAction={() => {
@@ -201,6 +203,23 @@ export function DevicesPage() {
           else if (canManageDevices) setCommandRequestOpen(true)
         }}
       />
+      {activeTab === 'inventory' && <section className="device-overview" aria-label="Device inventory summary">
+        <article className="device-overview-card">
+          <span className="device-overview-icon device-overview-total" aria-hidden="true"><MonitorSmartphone size={20} /></span>
+          <span className="device-overview-copy"><small>Devices in scope</small><strong>{scoped.length}</strong></span>
+          <span className="device-overview-hint">{queryWorkspace === 'all' ? 'All workspaces' : 'Current workspace'}</span>
+        </article>
+        <article className="device-overview-card">
+          <span className="device-overview-icon device-overview-pending" aria-hidden="true"><ClipboardCheck size={20} /></span>
+          <span className="device-overview-copy"><small>Pending approval</small><strong>{pendingApprovalCount}</strong></span>
+          <span className="device-overview-hint">Needs review</span>
+        </article>
+        <article className="device-overview-card">
+          <span className="device-overview-icon device-overview-risk" aria-hidden="true"><ShieldAlert size={20} /></span>
+          <span className="device-overview-copy"><small>Non-compliant</small><strong>{nonCompliantCount}</strong></span>
+          <span className="device-overview-hint">Requires attention</span>
+        </article>
+      </section>}
       <Tabs
         tabs={[
           { id: 'inventory', label: 'Inventory' },

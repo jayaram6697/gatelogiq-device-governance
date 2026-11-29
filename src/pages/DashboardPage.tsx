@@ -227,6 +227,10 @@ export function DashboardPage() {
               <SegmentedSummary segments={statusSegments} label="Device status summary" />
               <p className="dashboard-status-note">Approval and compliance counts are separate.</p>
             </DashboardCard>
+
+            <DashboardCard title="Device activity" className="dashboard-activity-card">
+              <SegmentedSummary segments={activitySegments} label="Device activity summary" />
+            </DashboardCard>
           </div>
 
           <div className="dashboard-column">
@@ -265,10 +269,6 @@ export function DashboardPage() {
             </DashboardCard>
           </div>
         </div>
-
-        <DashboardCard title="Device activity" className="dashboard-activity-card">
-          <SegmentedSummary segments={activitySegments} label="Device activity summary" />
-        </DashboardCard>
       </>}
 
       {canReadDevices && <DashboardCard title="Activity trend" className="dashboard-trend-card">

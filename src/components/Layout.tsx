@@ -213,7 +213,10 @@ export function Layout() {
     <div className="app-shell">
       <aside className={menuOpen ? 'sidebar open' : 'sidebar'}>
         <div className="brand-row">
-          <NavLink className="brand" to="/" onClick={closeMenu}>GateLogiq</NavLink>
+          <NavLink className="brand" to="/" onClick={closeMenu}>
+            <span className="sidebar-brand-mark" aria-hidden="true"><ShieldCheck size={19} /></span>
+            <span>GateLogiq</span>
+          </NavLink>
           <button className="icon-button close-menu" type="button" aria-label="Close menu" onClick={closeMenu}><X size={20} /></button>
         </div>
         <nav className="sidebar-nav" aria-label="Main navigation">

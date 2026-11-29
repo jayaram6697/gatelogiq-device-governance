@@ -170,7 +170,7 @@ export function ApprovalsPage() {
           </div>
           <div className="approval-badges"><DeviceBadges device={selectedDevice} /><StateBadge value={selectedDevice.lifecycle_state} /></div>
 
-          <section className="approval-evidence-section">
+          <section className="approval-evidence-section approval-request-section">
             <h3>Request details</h3>
             <div className="info-grid approval-evidence approval-summary-evidence">
               <div><span>Request age</span><strong>{ageDays === 1 ? '1 day' : `${ageDays} days`}</strong><small>Created {formatAdminTime(selectedDevice.created_at)}</small></div>
@@ -182,7 +182,7 @@ export function ApprovalsPage() {
             </div>
           </section>
 
-          <section className="approval-evidence-section">
+          <section className="approval-evidence-section approval-device-section">
             <h3>Device evidence</h3>
             <div className="info-grid approval-evidence approval-device-evidence">
               <div><span>Device UUID</span><strong>{selectedDevice.device_id}</strong></div>
@@ -206,7 +206,7 @@ export function ApprovalsPage() {
             </article>)}
           </div>
 
-          <section className="approval-evidence-section">
+          <section className="approval-evidence-section approval-security-section">
             <h3>Security posture</h3>
             <div className="security-warnings">
               {selectedDevice.compliance_state === 'noncompliant' && <p className="warning-message">Policy failure: device is non-compliant.</p>}

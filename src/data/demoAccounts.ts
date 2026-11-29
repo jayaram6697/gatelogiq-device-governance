@@ -7,6 +7,11 @@ export type DemoAccount = {
   user: User
 }
 
+export type DemoIdentity = {
+  email: string
+  user: User
+}
+
 const approverRole: Role = {
   id: 'role-demo-approver',
   name: 'Device Approver',
@@ -21,6 +26,14 @@ const auditorRole: Role = {
   responsibilities: 'Review device and audit records without making changes.',
   scope_description: 'Tenant / assigned workspaces',
   permissions: ['devices.read', 'audit.read', 'reports.create'],
+}
+
+const readOnlyDemoRole: Role = {
+  id: 'role-demo-read-only',
+  name: 'Read-only Demo User',
+  responsibilities: 'View device and audit records.',
+  scope_description: 'Tenant / assigned workspaces',
+  permissions: ['devices.read', 'audit.read'],
 }
 
 export const demoAccounts: DemoAccount[] = [
@@ -58,3 +71,20 @@ export const demoAccounts: DemoAccount[] = [
     },
   },
 ]
+
+export function createDemoIdentity(email: string): DemoIdentity {
+  const normalizedEmail = email.trim().toLowerCase()
+  return {
+    email: normalizedEmail,
+    user: {
+      id: `demo-user-${normalizedEmail}`,
+      name: normalizedEmail,
+      email: normalizedEmail,
+      role_id: readOnlyDemoRole.id,
+      role: readOnlyDemoRole,
+      tenant_id: adminUser.tenant_id,
+      workspace_id: adminUser.workspace_id,
+      status: 'active',
+    },
+  }
+}

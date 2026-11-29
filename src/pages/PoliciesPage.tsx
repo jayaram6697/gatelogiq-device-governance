@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Activity, LockKeyhole, ShieldCheck } from 'lucide-react'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { Tabs } from '../components/Tabs'
@@ -292,9 +293,21 @@ export function PoliciesPage() {
       {!canManagePolicies && <p className="error-state" role="alert">You do not have permission to change policies.</p>}
 
       {activeTab === 'compliance' && <section className="policy-panel">
-        <div className="operation-heading"><h2>Compliance rules</h2><p>Set rule severity, evaluation freshness and clear remediation guidance.</p></div>
+        <div className="operation-heading policy-section-heading">
+          <span className="policy-heading-icon" aria-hidden="true"><ShieldCheck size={22} /></span>
+          <div className="policy-heading-copy"><h2>Compliance rules</h2><p>Set rule severity, evaluation freshness and clear remediation guidance.</p></div>
+          <div className="policy-heading-meta" aria-label="Compliance rule summary">
+            <span>{rules.length} rules</span>
+            <span>{rules.filter((rule) => rule.enabled).length} active</span>
+            <span>{rules.filter((rule) => rule.required).length} required</span>
+          </div>
+        </div>
         {rules.length ? <div className="compliance-rule-list">
-          {rules.map((rule) => <article className="compliance-rule-editor" key={rule.id}>
+          {rules.map((rule) => <article className="compliance-rule-editor" data-severity={rule.severity} key={rule.id}>
+            <div className="policy-rule-meta">
+              <span className={`policy-severity-pill policy-severity-${rule.severity}`}>{rule.severity}</span>
+              <span className="policy-platform-pill">{rule.platform === 'All' ? 'All platforms' : rule.platform}</span>
+            </div>
             <label>Rule name<input value={rule.name} onChange={(event) => setRules((current) => current.map((item) => item.id === rule.id ? { ...item, name: event.target.value } : item))} /></label>
             {ruleErrors[`${rule.id}-name`] && <p className="validation-message">{ruleErrors[`${rule.id}-name`]}</p>}
             <p className="muted-copy">{rule.description}</p>
@@ -308,8 +321,7 @@ export function PoliciesPage() {
             <label>Remediation guidance<textarea value={rule.remediation_guidance} onChange={(event) => setRules((current) => current.map((item) => item.id === rule.id ? { ...item, remediation_guidance: event.target.value } : item))} /></label>
             {ruleErrors[`${rule.id}-remediation`] && <p className="validation-message">{ruleErrors[`${rule.id}-remediation`]}</p>}
             <div className="rule-state"><label className="check-field"><input type="checkbox" checked={rule.enabled} onChange={(event) => setRules((current) => current.map((item) => item.id === rule.id ? { ...item, enabled: event.target.checked } : item))} />Enabled</label>
-              <label className="check-field"><input type="checkbox" checked={rule.required} onChange={(event) => setRules((current) => current.map((item) => item.id === rule.id ? { ...item, required: event.target.checked } : item))} />Required</label>
-              <span>{rule.platform}</span></div>
+              <label className="check-field"><input type="checkbox" checked={rule.required} onChange={(event) => setRules((current) => current.map((item) => item.id === rule.id ? { ...item, required: event.target.checked } : item))} />Required</label></div>
           </article>)}
         </div> : <EmptyState title="No compliance rules" description="Create a compliance rule to define device posture requirements." />}
         <label className="reason-field">Reason for changes<textarea value={ruleReason} onChange={(event) => { setRuleReason(event.target.value); setRuleErrors((current) => ({ ...current, reason: '' })) }} /></label>
@@ -318,7 +330,10 @@ export function PoliciesPage() {
       </section>}
 
       {activeTab === 'access' && <section className="policy-panel">
-        <div className="operation-heading"><h2>PWA access policy</h2><p>Protected access is deny-by-default and must be checked server-side on each request.</p></div>
+        <div className="operation-heading policy-section-heading">
+          <span className="policy-heading-icon policy-heading-access" aria-hidden="true"><LockKeyhole size={22} /></span>
+          <div className="policy-heading-copy"><h2>PWA access policy</h2><p>Protected access is deny-by-default and must be checked server-side on each request.</p></div>
+        </div>
         <div className="policy-form-grid">
           <label>Policy name<input value={accessPolicy.name} onChange={(event) => setAccessPolicy((current) => ({ ...current, name: event.target.value }))} /></label>
           <label>Policy description<textarea value={accessPolicy.description} onChange={(event) => setAccessPolicy((current) => ({ ...current, description: event.target.value }))} /></label>
@@ -389,7 +404,10 @@ export function PoliciesPage() {
       </section>}
 
       {activeTab === 'tracking' && <section className="policy-panel">
-        <div className="operation-heading"><h2>Tracking policy</h2><p>Configure telemetry, activity classification, privacy, retention and tracking alert thresholds.</p></div>
+        <div className="operation-heading policy-section-heading">
+          <span className="policy-heading-icon policy-heading-tracking" aria-hidden="true"><Activity size={22} /></span>
+          <div className="policy-heading-copy"><h2>Tracking policy</h2><p>Configure telemetry, activity classification, privacy, retention and tracking alert thresholds.</p></div>
+        </div>
         <label>Policy name<input value={trackingPolicy.name} onChange={(event) => setTrackingPolicy((current) => ({ ...current, name: event.target.value }))} /></label>
         {trackingErrors.name && <p className="validation-message">{trackingErrors.name}</p>}
         <div className="policy-subsection"><h3>Telemetry</h3>

@@ -1,10 +1,10 @@
 import { createContext, useContext } from 'react'
 import type { User } from '../types'
-import type { DemoAccount } from '../data/demoAccounts'
+import type { DemoIdentity } from '../data/demoAccounts'
 
 export type AuthContextValue = {
   user: User | null
-  signIn: (account: DemoAccount) => void
+  signIn: (account: DemoIdentity) => void
   signInWithSso: () => Promise<void>
   signOut: () => void
   accessToken: string | null

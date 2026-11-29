@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { UserManager, WebStorageStateStore } from 'oidc-client-ts'
 import { setApiAccessToken } from '../api/client'
 import { adminUser } from '../data/mockData'
-import { demoAccounts, type DemoAccount } from '../data/demoAccounts'
+import { createDemoIdentity, demoAccounts, type DemoIdentity } from '../data/demoAccounts'
 import { setAuditActor, writeAuditEvent } from '../data/deviceStore'
 import type { User } from '../types'
 import { AuthContext } from './authContext'
@@ -69,12 +69,21 @@ function restoreUser(): User | null {
   if (!savedUser) return null
 
   try {
-    const stored = JSON.parse(savedUser) as { id?: unknown }
+    const stored = JSON.parse(savedUser) as { id?: unknown; email?: unknown }
     if (typeof stored.id !== 'string') {
       sessionStorage.removeItem(AUTH_STORAGE_KEY)
       return null
     }
-    return demoAccounts.find((account) => account.user.id === stored.id)?.user ?? null
+    const savedAccount = demoAccounts.find((account) => account.user.id === stored.id)
+    if (savedAccount) return savedAccount.user
+
+    if (typeof stored.email === 'string') {
+      const demoIdentity = createDemoIdentity(stored.email)
+      if (demoIdentity.user.id === stored.id) return demoIdentity.user
+    }
+
+    sessionStorage.removeItem(AUTH_STORAGE_KEY)
+    return null
   } catch {
     sessionStorage.removeItem(AUTH_STORAGE_KEY)
     return null
@@ -112,7 +121,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void completeOidcCallback().catch(() => restoreOidcUser())
   }, [])
 
-  const signIn = (account: DemoAccount) => {
+  const signIn = (account: DemoIdentity) => {
     sessionStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(account.user))
     setAuditActor(account.user)
     writeAuditEvent({

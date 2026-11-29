@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { Activity, Archive, BarChart3, Cable, Clock3, ClipboardCheck, FileText, Fingerprint, Package, ShieldCheck, Terminal } from 'lucide-react'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { Tabs } from '../components/Tabs'
@@ -432,17 +433,17 @@ export function AuditReportsPage() {
       {activeTab === 'audit' && <>
         <section className="audit-integrity-bar" aria-label="Audit integrity" data-revision={revision}>
           <div className="audit-integrity-metric">
-            <span>Audit events</span>
+            <span className="audit-metric-icon audit-metric-icon-events"><Activity size={18} aria-hidden="true" /><span>Audit events</span></span>
             <strong>{filteredEvents.length}</strong>
             <small>Within current filters</small>
           </div>
           <div className="audit-integrity-metric">
-            <span>Storage</span>
+            <span className="audit-metric-icon audit-metric-icon-storage"><Archive size={18} aria-hidden="true" /><span>Storage</span></span>
             <strong>{integritySummary.live} live · {integritySummary.archived} archived</strong>
             <small>Events by storage state</small>
           </div>
           <div className="audit-integrity-metric">
-            <span>Verification</span>
+            <span className="audit-metric-icon audit-metric-icon-verification"><ShieldCheck size={18} aria-hidden="true" /><span>Verification</span></span>
             <strong>{integritySummary.verified} verified · {integritySummary.pending} pending · {integritySummary.failed} failed</strong>
             <small>Current record verification state</small>
           </div>
@@ -529,11 +530,39 @@ export function AuditReportsPage() {
       </>}
 
       {activeTab === 'reports' && <section className="standard-reports">
-        <p className="scope-note audit-scope-note">Previews and exports are limited to {tenants.find((tenant) => tenant.id === tenantId)?.name ?? tenantId} / {workspaceId === 'all' ? 'all allowed workspaces' : workspaces.find((workspace) => workspace.id === workspaceId)?.name ?? workspaceId}.</p>
+        <div className="audit-reports-overview">
+          <span className="audit-reports-overview-icon"><FileText size={20} aria-hidden="true" /></span>
+          <div>
+            <h2>Standard reports</h2>
+            <p>Preview operational data and export records for your current scope.</p>
+            <small>
+              Scope: {tenants.find((tenant) => tenant.id === tenantId)?.name ?? tenantId} / {workspaceId === 'all' ? 'all allowed workspaces' : workspaces.find((workspace) => workspace.id === workspaceId)?.name ?? workspaceId}
+              {!canExport && ' · Exporting requires report export permission.'}
+            </small>
+          </div>
+          <span className="audit-report-count">{reports.length} reports</span>
+        </div>
         {!loaded && <div className="loading-state" role="status">Loading standard reports…</div>}
-        {loaded && reports.map((report) => <article className="standard-report-card" key={report.id}>
-          <div className="standard-report-heading"><div><h2>{report.name}</h2><p>{report.description}</p></div>
-            <button type="button" className="secondary-button" onClick={() => beginExport(report, 'CSV')} disabled={!canExport}>Export CSV</button></div>
+        {loaded && reports.map((report) => {
+          const ReportIcon = {
+            inventory: Package,
+            approvals: ClipboardCheck,
+            compliance: ShieldCheck,
+            activity: Activity,
+            inactivity: Clock3,
+            usage: BarChart3,
+            identifiers: Fingerprint,
+            commands: Terminal,
+            audit: FileText,
+            integrations: Cable,
+          }[report.id] ?? FileText
+          return <article className="standard-report-card" data-report-id={report.id} key={report.id}>
+          <div className="standard-report-heading">
+            <span className="standard-report-icon"><ReportIcon size={20} aria-hidden="true" /></span>
+            <div><h2>{report.name}</h2><p>{report.description}</p></div>
+            <button type="button" className="secondary-button" onClick={() => beginExport(report, 'CSV')} disabled={!canExport} title={!canExport ? 'Report export permission is required' : undefined}>Export CSV</button>
+          </div>
+          <div className="standard-report-meta"><span>{report.rows.length} records in scope</span><span>CSV export</span></div>
           {report.rows.length ? <details className="standard-report-preview">
             <summary>Preview {Math.min(4, report.rows.length)} of {report.rows.length} rows</summary>
             <div className="table-card audit-report-table" role="region" aria-label={`${report.name} preview table`} tabIndex={0}><table>
@@ -541,7 +570,8 @@ export function AuditReportsPage() {
               <tbody>{report.rows.slice(0, 4).map((row, index) => <tr key={`${report.id}-${index}`}>{report.columns.map((column) => <td key={column}>{row[column]}</td>)}</tr>)}</tbody>
             </table></div>
           </details> : <EmptyState title="No report data" description="There are no records in the active scope for this report." />}
-        </article>)}
+        </article>
+        })}
         {exportedNote && <p className="watermark-note" role="status">{exportedNote}</p>}
       </section>}
 
