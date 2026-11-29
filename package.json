@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "lucide-react": "^1.82.0",
+    "oidc-client-ts": "^3.5.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",

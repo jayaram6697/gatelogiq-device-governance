@@ -12,4 +12,13 @@
   --blocked: #b91c1c;
   --blocked-bg: #fee2e2;
   --shadow: 0 1px 3px rgba(31, 41, 55, 0.12);
+  --control-height: 40px;
+  --control-gap: 12px;
+  --radius-control: 10px;
+  --radius-pill: 999px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-5: 20px;
+  --shadow-topbar: 0 1px 3px rgba(31, 41, 55, 0.04);
 }

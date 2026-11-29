@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { apiRequest } from '../api/client'
 import { EmptyState } from '../components/EmptyState'
 import { applications, mdmProviders, users, workspaces } from '../data/mockData'
 import { deviceRecords, updateDeviceRecord, writeDeviceAudit } from '../data/deviceStore'
@@ -57,12 +58,31 @@ export function ApprovalsPage() {
     setDecisionError('')
     setDecisionNotice('')
   }
-  const submit = () => {
+  const submit = async () => {
     if (!canManageDevices) {
       setDecisionError('Your role does not have permission to make device decisions.')
       return
     }
     if (!selectedDevice || !decision || !reason.trim() || (scope === 'application' && !applicationId)) return
+    if (decision === 'Approve' || decision === 'Reject') {
+      try {
+        await apiRequest(`/api/v1/admin/approvals/${selectedDevice.device_id}/decision`, {
+          method: 'POST',
+          body: JSON.stringify({
+            decision: decision === 'Approve' ? 'approved' : 'rejected',
+            reason: reason.trim(),
+            scope: scope === 'application' ? 'application' : 'workspace',
+            applicationId: scope === 'application' ? applicationId : null,
+          }),
+        })
+      } catch (error) {
+        setDecisionError(error instanceof Error ? error.message : 'The approval decision could not be saved.')
+        return
+      }
+    } else {
+      setDecisionError('Request remediation and suspend actions require the device lifecycle API and are not available in this build.')
+      return
+    }
     const before = { approval_state: selectedDevice.approval_state, lifecycle_state: selectedDevice.lifecycle_state }
     let changes: Parameters<typeof updateDeviceRecord>[2]
     let action: AuditAction

@@ -4,11 +4,12 @@ import { Eye, EyeOff } from 'lucide-react'
 import { Navigate } from 'react-router-dom'
 import { useAuth } from '../auth/authContext'
 import { demoAccounts } from '../data/demoAccounts'
+import { demoAuthEnabled } from '../auth/AuthProvider'
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export function LoginPage() {
-  const { user, signIn } = useAuth()
+  const { user, signIn, signInWithSso } = useAuth()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
@@ -75,7 +76,7 @@ export function LoginPage() {
         </section>
 
         <section className="login-card" aria-labelledby="login-title">
-        <div className="login-demo-banner">Demo environment. No real data.</div>
+        <div className="login-demo-banner">{demoAuthEnabled ? 'Demo environment. No real data.' : 'Production identity sign-in.'}</div>
         <h1 id="login-title">Sign in</h1>
         <form className="login-form" noValidate onSubmit={submit}>
           <label>
@@ -135,7 +136,13 @@ export function LoginPage() {
             {loading && <span className="button-spinner" aria-hidden="true" />}
             <span>Sign in</span>
           </button>
-          <button className="secondary-button login-sso" type="button" disabled={loading} onClick={() => setMessage('SSO is not connected in this demo')}>
+          <button className="secondary-button login-sso" type="button" disabled={loading} onClick={() => {
+            setLoading(true)
+            void signInWithSso().catch((error: unknown) => {
+              setCredentialError(error instanceof Error ? error.message : 'Single sign-on could not be started.')
+              setLoading(false)
+            })
+          }}>
             Single sign-on (SSO)
           </button>
         </form>

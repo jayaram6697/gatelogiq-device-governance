@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Bell,
+  Building2,
   ChevronDown,
   ClipboardCheck,
   FileBarChart,
@@ -38,7 +39,17 @@ function alertGroup(type: AlertType) {
   return 'Security'
 }
 
-const environmentName = import.meta.env.MODE === 'production' ? 'Production' : 'Development'
+const environmentMode = import.meta.env.MODE.toLowerCase()
+const environmentName = environmentMode === 'production'
+  ? 'Production'
+  : environmentMode === 'staging'
+    ? 'Staging'
+    : 'Development'
+const environmentShortName = environmentName === 'Production'
+  ? 'Prod'
+  : environmentName === 'Staging'
+    ? 'Stage'
+    : 'Dev'
 
 export function Layout() {
   const { user, signOut } = useAuth()
@@ -47,6 +58,7 @@ export function Layout() {
   const [workspaceId, setWorkspaceId] = useState(workspaces[0].id)
   const [scopeMenuOpen, setScopeMenuOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false)
   const [notificationOpen, setNotificationOpen] = useState(false)
   const [acknowledgingAlertId, setAcknowledgingAlertId] = useState('')
   const [alertReason, setAlertReason] = useState('')
@@ -60,6 +72,7 @@ export function Layout() {
   const [registryVersion, setRegistryVersion] = useState(0)
   const [currentTime, setCurrentTime] = useState(0)
   const [securityDismissed, setSecurityDismissed] = useState(false)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   const location = useLocation()
   const navigate = useNavigate()
   const visibleMenuItems = menuItems.filter((item) => item.to !== '/settings' || user?.role.permissions.includes('settings.manage'))
@@ -82,6 +95,23 @@ export function Layout() {
         .includes(query)
     }).slice(0, 8)
   })()
+
+  useEffect(() => {
+    if (mobileSearchOpen) searchInputRef.current?.focus()
+  }, [mobileSearchOpen])
+
+  useEffect(() => {
+    const openGlobalSearch = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target
+      if (target instanceof HTMLElement && (target.isContentEditable || target.matches('input, textarea, select, [role="textbox"]'))) return
+      event.preventDefault()
+      setMobileSearchOpen(true)
+      searchInputRef.current?.focus()
+    }
+    window.addEventListener('keydown', openGlobalSearch)
+    return () => window.removeEventListener('keydown', openGlobalSearch)
+  }, [])
 
   useEffect(() => {
     const refreshRegistry = () => setRegistryVersion((value) => value + 1)
@@ -201,31 +231,52 @@ export function Layout() {
       <div className="main-area">
         <header className="topbar">
           <button className="icon-button menu-button" type="button" aria-label="Open menu" onClick={() => setMenuOpen(true)}><Menu size={22} /></button>
-          <div className="global-search-wrap">
+          <div className={`global-search-wrap${mobileSearchOpen ? ' mobile-search-open' : ''}`}>
+            <button
+              className="mobile-search-toggle icon-button"
+              type="button"
+              aria-label={mobileSearchOpen ? 'Close global search' : 'Open global search'}
+              aria-controls="global-search-input"
+              aria-expanded={mobileSearchOpen}
+              onClick={() => {
+                if (mobileSearchOpen) setSearchQuery('')
+                setMobileSearchOpen((open) => !open)
+              }}
+            >
+              {mobileSearchOpen ? <X size={18} aria-hidden="true" /> : <Search size={18} aria-hidden="true" />}
+            </button>
             <label className="search-box">
               <Search size={18} aria-hidden="true" />
               <span className="sr-only">Global search</span>
-              <input type="search" placeholder="Search device, provider ID or user" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} onKeyDown={(event) => {
-                if (event.key === 'Escape') setSearchQuery('')
+              <input id="global-search-input" ref={searchInputRef} type="search" placeholder="Search device, provider ID or user" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  setSearchQuery('')
+                  setMobileSearchOpen(false)
+                }
                 if (event.key === 'Enter' && searchResults[0]) {
                   navigate(`/devices/${searchResults[0].device_id}?workspaceId=${searchResults[0].workspace_id}`)
                   setSearchQuery('')
+                  setMobileSearchOpen(false)
                 }
               }} />
             </label>
             {searchQuery.trim() && <div className="global-search-results" role="listbox" aria-label="Device search results">
               {searchResults.length ? searchResults.map((device) => {
                 const assigned = users.find((user) => user.id === device.assigned_user_id)
-                return <Link key={device.device_id} role="option" to={`/devices/${device.device_id}?workspaceId=${device.workspace_id}`} onClick={() => setSearchQuery('')}>
+                return <Link key={device.device_id} role="option" to={`/devices/${device.device_id}?workspaceId=${device.workspace_id}`} onClick={() => {
+                  setSearchQuery('')
+                  setMobileSearchOpen(false)
+                }}>
                   <strong>{device.name}</strong><small>{device.device_id} · {device.provider_device_id}</small><small>Assigned user: {assigned?.name ?? 'Unassigned'}</small>
                 </Link>
               }) : <p>No devices match this tenant search.</p>}
             </div>}
           </div>
 
-          <span className="environment-indicator" aria-label={`Environment: ${environmentName}`}>
+          <span className="environment-indicator" data-environment={environmentName.toLowerCase()} aria-label={`Environment: ${environmentName}`}>
+            <span className="environment-dot" aria-hidden="true" />
             <span className="environment-label-full">{environmentName}</span>
-            <span className="environment-label-short">{environmentName === 'Production' ? 'Prod' : 'Dev'}</span>
+            <span className="environment-label-short">{environmentShortName}</span>
           </span>
 
           <div className="scope-menu-anchor" onKeyDown={(event) => {
@@ -239,10 +290,11 @@ export function Layout() {
               aria-controls="scope-menu-panel"
               onClick={() => setScopeMenuOpen((open) => !open)}
             >
+              <Building2 className="scope-icon" size={16} aria-hidden="true" />
               <span className="scope-label-full">{activeTenant.name} / {activeWorkspace?.name}</span>
               <span className="scope-label-compact">{activeTenant.name.split(/\s+/)[0]} / {activeWorkspace?.name}</span>
               <span className="scope-label-mini">{activeTenant.name.split(/\s+/)[0]} / {activeWorkspace?.name?.split(/\s+/)[0]}</span>
-              <ChevronDown size={16} aria-hidden="true" />
+              <ChevronDown className="scope-chevron" size={16} aria-hidden="true" />
             </button>
             {scopeMenuOpen && <section className="scope-menu-panel" id="scope-menu-panel" aria-label="Change tenant or workspace">
               <label>Tenant
