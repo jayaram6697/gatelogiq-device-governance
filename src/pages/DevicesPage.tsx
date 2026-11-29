@@ -189,9 +189,9 @@ export function DevicesPage() {
     <>
       <PageHeader
         title="Devices"
-        actionLabel={activeTab === 'inventory' ? 'Export selected' : activeTab === 'activity' ? 'Refresh activity' : 'New command'}
+        actionLabel={activeTab === 'inventory' ? selected.length ? 'Export selected' : 'Select devices to export' : activeTab === 'activity' ? 'Refresh activity' : 'New command'}
         actionDisabled={activeTab === 'inventory' ? (!selected.length || !exportAllowed) : activeTab === 'commands' && !canManageDevices}
-        actionTitle={activeTab !== 'activity' && !canManageDevices ? 'Your role cannot do this' : undefined}
+        actionTitle={activeTab === 'inventory' && !selected.length ? 'Select at least one device to enable export' : activeTab !== 'activity' && !canManageDevices ? 'Your role cannot do this' : undefined}
         onAction={() => {
           if (activeTab === 'inventory') setAction('Export selected')
           else if (activeTab === 'activity') {
@@ -259,7 +259,7 @@ export function DevicesPage() {
           <table className="device-inventory-table">
             <thead><tr>
               <th><input type="checkbox" checked={selected.length === filtered.length && filtered.length > 0} onChange={toggleAll} aria-label="Select all filtered devices" /></th>
-              <th>Device name</th><th>Lifecycle</th><th className="device-optional optional-platform">Platform / model</th><th className="device-optional optional-assigned">Assigned user</th><th className="device-optional optional-workspace">Workspace</th><th className="device-optional optional-ownership">Ownership</th><th>Approval</th><th>Compliance</th><th className="device-optional optional-mdm">MDM sync age</th><th className="device-optional optional-activity">Last PWA activity</th><th className="device-optional optional-ip">Last observed IP</th><th className="device-actions-column">Actions</th>
+              <th>Device name</th><th className="device-lifecycle-column">Lifecycle</th><th className="device-optional optional-platform">Platform / model</th><th className="device-optional optional-assigned">Assigned user</th><th className="device-optional optional-workspace">Workspace</th><th className="device-optional optional-ownership">Ownership</th><th>Approval</th><th>Compliance</th><th className="device-optional optional-mdm">MDM sync age</th><th className="device-optional optional-activity">Last PWA activity</th><th className="device-optional optional-ip">Last observed IP</th><th className="device-actions-column">Actions</th>
             </tr></thead>
             <tbody>{filtered.map((device) => {
               const workspace = workspaces.find((item) => item.id === device.workspace_id)
@@ -270,10 +270,16 @@ export function DevicesPage() {
                 <tr key={device.device_id}>
                   <td><input type="checkbox" checked={selected.includes(device.device_id)} onChange={() => toggleDevice(device.device_id)} aria-label={`Select ${device.name}`} /></td>
                   <td className="device-name-cell">
-                    <span className="device-name-line"><PlatformIcon platform={device.OS.platform} /><span><Link className="device-link" to={detailPath(device.device_id)}>{device.name}</Link><small className="table-subtext">{device.device_id}</small></span></span>
+                    <span className="device-name-line">
+                      <PlatformIcon platform={device.OS.platform} />
+                      <span className="device-name-copy">
+                        <span className="device-name-heading"><Link className="device-link" to={detailPath(device.device_id)}>{device.name}</Link><StateBadge value={device.lifecycle_state} /></span>
+                        <small className="table-subtext">{device.device_id}</small>
+                      </span>
+                    </span>
                     <button type="button" className="device-more-toggle" aria-expanded={expandedDeviceId === device.device_id} aria-controls={`more-${device.device_id}`} onClick={() => setExpandedDeviceId((current) => current === device.device_id ? null : device.device_id)}>{expandedDeviceId === device.device_id ? 'Hide details' : 'More details'}</button>
                   </td>
-                  <td><StateBadge value={device.lifecycle_state} /></td>
+                  <td className="device-lifecycle-column"><StateBadge value={device.lifecycle_state} /></td>
                   <td className="device-optional optional-platform">{device.OS.name} {device.OS.version}<small className="table-subtext">{device.OS.platform} · build {device.OS.build}</small></td>
                   <td className="device-optional optional-assigned">{assignedName(device.assigned_user_id)}</td>
                   <td className="device-optional optional-workspace">{workspace?.name ?? 'Unknown workspace'}</td>

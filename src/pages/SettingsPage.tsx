@@ -501,7 +501,7 @@ export function SettingsPage() {
           <label>Reason for change<textarea value={input('reason')} onChange={(event) => setField('reason', event.target.value)} required /></label>
           {Object.entries(formErrors).map(([field, message]) => message && <p className="validation-message" role="alert" key={field}>{message}</p>)}
           {submitting && <p className="loading-state" role="status">Saving settings…</p>}
-          <div className="modal-actions"><button type="button" onClick={() => setModalOpen(false)}>Cancel</button><button type="submit" className="primary-button" disabled={submitting || !canManage}>{submitting ? 'Saving…' : 'Save'}</button></div>
+          <div className="modal-actions"><button type="button" onClick={() => setModalOpen(false)}>Cancel</button><button type="submit" className={`primary-button${submitting ? ' button-loading' : ''}`} disabled={submitting || !canManage} aria-busy={submitting}>{submitting && <span className="button-spinner" aria-hidden="true" />}<span>Save</span></button></div>
         </form>
       </div>}
 

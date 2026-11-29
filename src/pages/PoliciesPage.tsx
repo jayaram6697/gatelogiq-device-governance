@@ -377,7 +377,7 @@ export function PoliciesPage() {
           </div>
           <label className="check-field"><input type="checkbox" checked={validGrant} onChange={(event) => setValidGrant(event.target.checked)} />Device credential/session grant is valid, unexpired and not revoked</label>
           {testError && <p className="validation-message" role="alert">{testError}</p>}
-          <button type="button" className="secondary-button" disabled={testLoading} onClick={testDevice}>{testLoading ? 'Testing…' : 'Test device'}</button>
+          <button type="button" className={`secondary-button${testLoading ? ' button-loading' : ''}`} disabled={testLoading} aria-busy={testLoading} onClick={testDevice}>{testLoading && <span className="button-spinner" aria-hidden="true" />}<span>Test device</span></button>
           {testLoading && <p className="loading-state" role="status">Evaluating authorization checks…</p>}
           {testChecks && <div className="test-result" role="status">
             <h4>{testChecks.every((check) => check.passed) ? 'ALLOW' : 'DENY'}</h4>

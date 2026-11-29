@@ -27,6 +27,8 @@ export function ApprovalsPage() {
   const [scope, setScope] = useState('workspace')
   const [applicationId, setApplicationId] = useState('')
   const [handledIds, setHandledIds] = useState<string[]>([])
+  const [decisionNotice, setDecisionNotice] = useState('')
+  const [decisionError, setDecisionError] = useState('')
   const [, setRevision] = useState(0)
   const queue = scopedDevices(deviceRecords, tenantId, workspaceId)
     .filter((device) => device.approval_state === 'pending' && !handledIds.includes(device.device_id))
@@ -52,9 +54,15 @@ export function ApprovalsPage() {
     setExpiry('')
     setScope('workspace')
     setApplicationId('')
+    setDecisionError('')
+    setDecisionNotice('')
   }
   const submit = () => {
-    if (!canManageDevices || !selectedDevice || !decision || !reason.trim()) return
+    if (!canManageDevices) {
+      setDecisionError('Your role does not have permission to make device decisions.')
+      return
+    }
+    if (!selectedDevice || !decision || !reason.trim() || (scope === 'application' && !applicationId)) return
     const before = { approval_state: selectedDevice.approval_state, lifecycle_state: selectedDevice.lifecycle_state }
     let changes: Parameters<typeof updateDeviceRecord>[2]
     let action: AuditAction
@@ -75,7 +83,10 @@ export function ApprovalsPage() {
       action = 'device.suspend'
     }
     const updatedDevice = updateDeviceRecord(selectedDevice.device_id, tenantId, changes)
-    if (!updatedDevice) return
+    if (!updatedDevice) {
+      setDecisionError('The device could not be updated. Close this dialog and try again.')
+      return
+    }
     const selectedScope = scope === 'application' && applicationId ? 'application' : scope
     writeDeviceAudit({
       device: updatedDevice,
@@ -91,6 +102,7 @@ export function ApprovalsPage() {
         policy_version: 'Not available in mock data',
       },
     })
+    setDecisionNotice(`${decision} recorded for ${selectedDevice.name}. The request was removed from the waiting queue.`)
     setHandledIds((current) => [...current, selectedDevice.device_id])
     setSelectedId(null)
     setDecision('')
@@ -107,6 +119,7 @@ export function ApprovalsPage() {
         </div>
         {queue.length > 0 && <span className="approval-queue-count">{queue.length} waiting</span>}
       </header>
+      {decisionNotice && <p className="approval-decision-notice" role="status">{decisionNotice}</p>}
       {queue.length ? <div className="approval-layout">
         <aside className="approval-list" aria-label="Pending device approvals">
           <div className="approval-list-heading">
@@ -117,7 +130,7 @@ export function ApprovalsPage() {
             const age = Math.max(0, Math.floor((PAGE_REFERENCE_TIME - new Date(device.created_at).getTime()) / 86_400_000))
             const ageLabel = age === 1 ? '1 day' : `${age} days`
             const queuePerson = users.find((item) => item.id === device.assigned_user_id)?.name ?? 'Unassigned'
-            return <button type="button" key={device.device_id} className={selectedDevice?.device_id === device.device_id ? 'approval-item active' : 'approval-item'} onClick={() => setSelectedId(device.device_id)}>
+            return <button type="button" key={device.device_id} className={selectedDevice?.device_id === device.device_id ? 'approval-item active' : 'approval-item'} onClick={() => { setSelectedId(device.device_id); setDecisionNotice('') }}>
               <span className="approval-item-main">
                 <PlatformIcon platform={device.OS.platform} />
                 <span>
@@ -197,19 +210,23 @@ export function ApprovalsPage() {
         <div className="modal" role="dialog" aria-modal="true" aria-labelledby="decision-title">
           <h2 id="decision-title">{decision}</h2>
           <p>Decision for {selectedDevice.name}. The state change and reason will be added to the audit log.</p>
-          <label><span>Reason</span><textarea value={reason} onChange={(event) => setReason(event.target.value)} required /></label>
+          <label><span>Reason</span><textarea value={reason} onChange={(event) => { setReason(event.target.value); setDecisionError('') }} required /></label>
           <label><span>Optional expiry</span><input type="datetime-local" value={expiry} onChange={(event) => setExpiry(event.target.value)} /></label>
-          <label><span>Scope</span><select value={scope} onChange={(event) => setScope(event.target.value)}>
+          <label><span>Scope</span><select value={scope} onChange={(event) => { setScope(event.target.value); setDecisionError('') }}>
             <option value="workspace">Workspace: {deviceWorkspace?.name ?? 'Current workspace'}</option>
             <option value="device">Selected device</option>
             <option value="application">Application</option>
           </select></label>
-          {scope === 'application' && <label><span>Application</span><select value={applicationId} onChange={(event) => setApplicationId(event.target.value)}>
+          {scope === 'application' && <label><span>Application</span><select value={applicationId} onChange={(event) => { setApplicationId(event.target.value); setDecisionError('') }}>
             <option value="">Select an application</option>{applications.map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}
           </select></label>}
+          {!canManageDevices && <p className="validation-message" role="alert">Your role does not have permission to make device decisions.</p>}
+          {decisionError && <p className="validation-message" role="alert">{decisionError}</p>}
+          {canManageDevices && !reason.trim() && <p className="approval-form-hint">Enter a reason to enable this decision.</p>}
+          {canManageDevices && scope === 'application' && !applicationId && <p className="approval-form-hint">Select an application to continue.</p>}
           <div className="modal-actions">
             <button type="button" onClick={() => setDecision('')}>Cancel</button>
-            <button className="primary-button" type="button" disabled={!canManageDevices || !reason.trim() || (scope === 'application' && !applicationId)} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={submit}>Confirm decision</button>
+            <button className="primary-button" type="button" disabled={!canManageDevices || !reason.trim() || (scope === 'application' && !applicationId)} title={!canManageDevices ? 'Your role cannot do this' : !reason.trim() ? 'Enter a reason to continue' : scope === 'application' && !applicationId ? 'Select an application to continue' : undefined} onClick={submit}>Confirm decision</button>
           </div>
         </div>
       </div>}

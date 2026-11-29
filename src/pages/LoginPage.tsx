@@ -131,8 +131,9 @@ export function LoginPage() {
           {credentialError && <p className="validation-message" role="alert">{credentialError}</p>}
           {message && <p className="login-message" role="status">{message}</p>}
 
-          <button className="primary-button login-submit" type="submit" disabled={loading}>
-            {loading ? 'Signing in…' : 'Sign in'}
+          <button className={`primary-button login-submit${loading ? ' button-loading' : ''}`} type="submit" disabled={loading} aria-busy={loading}>
+            {loading && <span className="button-spinner" aria-hidden="true" />}
+            <span>Sign in</span>
           </button>
           <button className="secondary-button login-sso" type="button" disabled={loading} onClick={() => setMessage('SSO is not connected in this demo')}>
             Single sign-on (SSO)
