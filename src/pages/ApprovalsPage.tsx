@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { EmptyState } from '../components/EmptyState'
-import { PageHeader } from '../components/PageHeader'
 import { applications, mdmProviders, users, workspaces } from '../data/mockData'
 import { deviceRecords, updateDeviceRecord, writeDeviceAudit } from '../data/deviceStore'
 import { useAuth } from '../auth/authContext'
@@ -11,7 +10,11 @@ import { formatAdminTime, PAGE_REFERENCE_TIME, scopedDevices, useScope } from '.
 
 type Decision = 'Approve' | 'Reject' | 'Request remediation' | 'Suspend'
 
-const mask = (value: string) => value ? `${value.slice(0, 3)}••••${value.slice(-3)}` : 'Not reported'
+const mask = (value: string) => {
+  if (!value) return 'Not reported'
+  if (value.length <= 8) return '••••'
+  return `${value.slice(0, 3)}••••${value.slice(-3)}`
+}
 
 export function ApprovalsPage() {
   const { tenantId, workspaceId } = useScope()
@@ -96,71 +99,99 @@ export function ApprovalsPage() {
   }
 
   return (
-    <>
-      <PageHeader title="Approvals" actionLabel="Review next" onAction={() => selectedDevice && setSelectedId(selectedDevice.device_id)} />
+    <div className="approval-page">
+      <header className="approval-page-header">
+        <div>
+          <h1>Approvals</h1>
+          <p>Review device requests before granting access.</p>
+        </div>
+        {queue.length > 0 && <span className="approval-queue-count">{queue.length} waiting</span>}
+      </header>
       {queue.length ? <div className="approval-layout">
         <aside className="approval-list" aria-label="Pending device approvals">
-          <div className="approval-list-heading"><div><strong>Review queue</strong><span>{queue.length} waiting</span></div></div>
+          <div className="approval-list-heading">
+            <div><strong>Waiting for review</strong><span>{queue.length}</span></div>
+            <p>Select a request to review its evidence.</p>
+          </div>
           {queue.map((device) => {
             const age = Math.max(0, Math.floor((PAGE_REFERENCE_TIME - new Date(device.created_at).getTime()) / 86_400_000))
             const ageLabel = age === 1 ? '1 day' : `${age} days`
+            const queuePerson = users.find((item) => item.id === device.assigned_user_id)?.name ?? 'Unassigned'
             return <button type="button" key={device.device_id} className={selectedDevice?.device_id === device.device_id ? 'approval-item active' : 'approval-item'} onClick={() => setSelectedId(device.device_id)}>
-              <span className="approval-item-main"><PlatformIcon platform={device.OS.platform} /><span><strong>{device.name}</strong><small><span className="approval-waiting-dot" />Waiting {ageLabel} · {device.provider}</small></span></span>
+              <span className="approval-item-main">
+                <PlatformIcon platform={device.OS.platform} />
+                <span>
+                  <strong>{device.name}</strong>
+                  <small>{queuePerson} · waiting {ageLabel}</small>
+                  <small className="approval-item-provider">{device.provider} · {device.OS.platform}</small>
+                </span>
+              </span>
               <StateBadge value="pending" />
             </button>
           })}
         </aside>
-        {selectedDevice && <section className="content-card approval-detail">
+        {selectedDevice && <section className="approval-detail">
           <div className="approval-heading">
             <div className="approval-device-heading"><PlatformIcon platform={selectedDevice.OS.platform} /><div><h2>{selectedDevice.name}</h2><p>{selectedDevice.device_id} · waiting {ageDays === 1 ? '1 day' : `${ageDays} days`}</p></div></div>
             <Link className="secondary-button" to={`/devices/${selectedDevice.device_id}`}>Open device</Link>
           </div>
           <div className="approval-badges"><DeviceBadges device={selectedDevice} /><StateBadge value={selectedDevice.lifecycle_state} /></div>
 
-          <h3>Queue information</h3>
-          <div className="info-grid approval-evidence">
-            <div><span>Request age</span><strong>{ageDays === 1 ? '1 day' : `${ageDays} days`} · created {formatAdminTime(selectedDevice.created_at)}</strong></div>
-            <div><span>Requesting user</span><strong>{requestedBy}</strong></div>
-            <div><span>Workspace</span><strong>{deviceWorkspace?.name ?? 'Unknown'}</strong></div>
-            <div><span>Platform</span><strong>{selectedDevice.OS.platform}</strong></div>
-            <div><span>MDM enrollment state</span><strong>{selectedDevice.lifecycle_state}</strong></div>
-            <div><span>Provider integration</span><strong>{provider ? provider.status : 'Unavailable'}</strong></div>
-          </div>
+          <section className="approval-evidence-section">
+            <h3>Request details</h3>
+            <div className="info-grid approval-evidence approval-summary-evidence">
+              <div><span>Request age</span><strong>{ageDays === 1 ? '1 day' : `${ageDays} days`}</strong><small>Created {formatAdminTime(selectedDevice.created_at)}</small></div>
+              <div><span>Requesting user</span><strong>{requestedBy}</strong></div>
+              <div><span>Workspace</span><strong>{deviceWorkspace?.name ?? 'Unknown'}</strong></div>
+              <div><span>Platform</span><strong>{selectedDevice.OS.platform}</strong></div>
+              <div><span>MDM enrollment state</span><strong>{selectedDevice.lifecycle_state}</strong></div>
+              <div><span>Provider integration</span><strong>{provider ? provider.status : 'Unavailable'}</strong></div>
+            </div>
+          </section>
 
-          <h3>Device evidence</h3>
-          <div className="info-grid approval-evidence">
-            <div><span>Device UUID</span><strong>{selectedDevice.device_id}</strong></div>
-            <div><span>Provider device ID</span><strong>{selectedDevice.provider_device_id}</strong></div>
-            <div><span>Device name</span><strong>{selectedDevice.name}</strong></div>
-            <div><span>Operating system</span><strong>{selectedDevice.OS.name} {selectedDevice.OS.version} · build {selectedDevice.OS.build}</strong></div>
-            <div><span>Ownership</span><strong>{selectedDevice.ownership}</strong></div>
-            <div><span>Assigned user</span><strong>{requestedBy}</strong></div>
-            <div><span>Enrollment source</span><strong>{selectedDevice.provider}</strong></div>
-          </div>
-          <div className="identifier-list approval-identifiers">
+          <section className="approval-evidence-section">
+            <h3>Device evidence</h3>
+            <div className="info-grid approval-evidence approval-device-evidence">
+              <div><span>Device UUID</span><strong>{selectedDevice.device_id}</strong></div>
+              <div><span>Provider device ID</span><strong>{selectedDevice.provider_device_id}</strong></div>
+              <div><span>Device name</span><strong>{selectedDevice.name}</strong></div>
+              <div><span>Operating system</span><strong>{selectedDevice.OS.name} {selectedDevice.OS.version} · build {selectedDevice.OS.build}</strong></div>
+              <div><span>Ownership</span><strong>{selectedDevice.ownership}</strong></div>
+              <div><span>Assigned user</span><strong>{requestedBy}</strong></div>
+              <div><span>Enrollment source</span><strong>{selectedDevice.provider}</strong></div>
+            </div>
+          </section>
+          <div className="identifier-list approval-identifiers" aria-label="Masked device identifiers">
             {selectedDevice.identifiers.map((identifier) => <article key={identifier.id}>
-              <div><strong>{identifier.type.toUpperCase()}</strong><span>{mask(identifier.value)}</span></div>
-              <small>{identifier.source} · {identifier.current ? 'Current' : 'Historical'} · first {formatAdminTime(identifier.first_seen)} · last {formatAdminTime(identifier.last_seen)}</small>
+              <div className="approval-identifier-heading">
+                <strong>{identifier.type.toUpperCase()}</strong>
+                <span>{mask(identifier.value)}</span>
+                <span className="approval-identifier-state">{identifier.current ? 'Current' : 'Historical'}</span>
+              </div>
+              <small>{identifier.source}</small>
+              <small>First seen {formatAdminTime(identifier.first_seen)} · Last seen {formatAdminTime(identifier.last_seen)}</small>
             </article>)}
           </div>
 
-          <h3>Security posture</h3>
-          <div className="security-warnings">
-            {selectedDevice.compliance_state === 'noncompliant' && <p className="warning-message">Policy failure: device is non-compliant.</p>}
-            {selectedDevice.compliance_state === 'warning' && <p className="warning-message">Risk indicator: compliance is in warning state.</p>}
-            {staleSignals.length > 0 && <p className="warning-message">Stale data: {staleSignals.map(([name]) => name.replaceAll('_', ' ')).join(', ')}.</p>}
-            {duplicateValues.length > 0 && <p className="warning-message">Duplicate identifiers: {duplicateValues.map((identifier) => identifier.type).join(', ')} match another device.</p>}
-            {possibleCorrelationWarnings.length > 0 && <p className="warning-message">Correlation warning: low-confidence identifier match.</p>}
-            {!staleSignals.length && !duplicateValues.length && !possibleCorrelationWarnings.length && selectedDevice.compliance_state === 'compliant' && <p className="muted-copy">No duplicate, stale-data, or policy-failure warnings identified in available evidence.</p>}
-          </div>
+          <section className="approval-evidence-section">
+            <h3>Security posture</h3>
+            <div className="security-warnings">
+              {selectedDevice.compliance_state === 'noncompliant' && <p className="warning-message">Policy failure: device is non-compliant.</p>}
+              {selectedDevice.compliance_state === 'warning' && <p className="warning-message">Risk indicator: compliance is in warning state.</p>}
+              {staleSignals.length > 0 && <p className="warning-message">Stale data: {staleSignals.map(([name]) => name.replaceAll('_', ' ')).join(', ')}.</p>}
+              {duplicateValues.length > 0 && <p className="warning-message">Duplicate identifiers: {duplicateValues.map((identifier) => identifier.type).join(', ')} match another device.</p>}
+              {possibleCorrelationWarnings.length > 0 && <p className="warning-message">Correlation warning: low-confidence identifier match.</p>}
+              {!staleSignals.length && !duplicateValues.length && !possibleCorrelationWarnings.length && selectedDevice.compliance_state === 'compliant' && <p className="muted-copy">No duplicate, stale-data, or policy-failure warnings identified in available evidence.</p>}
+            </div>
+          </section>
 
-          <div className="decision-actions">
+          <div className="decision-actions approval-decision-actions">
             {(['Approve', 'Reject', 'Request remediation', 'Suspend'] as const).map((label) => (
               <button type="button" className={label === 'Approve' ? 'primary-button' : 'secondary-button'} key={label} disabled={!canManageDevices} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={() => startDecision(label)}>{label}</button>
             ))}
           </div>
         </section>}
-      </div> : <div className="content-card"><EmptyState title="No approvals waiting" description="New device requests in the active tenant and workspace will appear here." /></div>}
+      </div> : <div className="content-card approval-empty-card"><EmptyState title="No approvals waiting" description="New device requests in the active tenant and workspace will appear here." /></div>}
 
       {decision && selectedDevice && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setDecision('')}>
         <div className="modal" role="dialog" aria-modal="true" aria-labelledby="decision-title">
@@ -182,6 +213,6 @@ export function ApprovalsPage() {
           </div>
         </div>
       </div>}
-    </>
+    </div>
   )
 }

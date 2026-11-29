@@ -4,7 +4,7 @@ import { Search, SlidersHorizontal, X } from 'lucide-react'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { Tabs } from '../components/Tabs'
-import { appUsage, mdmProviders, users, workspaces } from '../data/mockData'
+import { activityEvents, appUsage, mdmProviders, users, workspaces } from '../data/mockData'
 import { deviceRecords, updateDeviceRecord, writeDeviceAudit } from '../data/deviceStore'
 import { useAuth } from '../auth/authContext'
 import { PlatformIcon, StateBadge } from './mdmShared'
@@ -51,11 +51,24 @@ export function DevicesPage() {
   const scoped = queryWorkspace === 'all'
     ? deviceRecords.filter((device) => device.tenant_id === tenantId)
     : scopedDevices(deviceRecords, tenantId, effectiveWorkspace)
-  const trendDays = params.get('trendDays')
+  const trendStartAgeDays = params.get('trendStartAgeDays')
+  const trendBucketSizeDays = params.get('trendBucketSizeDays')
+  const trendBucket = trendStartAgeDays !== null && trendBucketSizeDays !== null
+    ? { start: Number(trendStartAgeDays), size: Number(trendBucketSizeDays) }
+    : null
   const filtered = scoped.filter((device) => {
       const lastActivity = device.last_used_app_usage.last_used_at
       const activityDate = lastActivity ? new Date(lastActivity) : null
       const searchText = `${device.name} ${device.device_id} ${device.provider_device_id} ${device.serial}`.toLowerCase()
+      const matchesTrendBucket = !trendBucket || activityEvents.some((event) => {
+        const ageDays = Math.floor((PAGE_REFERENCE_TIME - new Date(event.occurred_at).getTime()) / 86_400_000)
+        return event.device_id === device.device_id &&
+          event.tenant_id === tenantId &&
+          (queryWorkspace === 'all' || event.workspace_id === effectiveWorkspace) &&
+          (filters.applicationId === 'all' || event.application_id === filters.applicationId) &&
+          ageDays >= trendBucket.start &&
+          ageDays < trendBucket.start + trendBucket.size
+      })
       return (filters.lifecycle === 'all' || device.lifecycle_state === filters.lifecycle) &&
         (filters.approval === 'all' || device.approval_state === filters.approval) &&
         (filters.compliance === 'all' || device.compliance_state === filters.compliance) &&
@@ -64,11 +77,11 @@ export function DevicesPage() {
         (filters.ownership === 'all' || device.ownership === filters.ownership) &&
         (filters.assigned === 'all' || device.assigned_user_id === filters.assigned) &&
         (filters.activity === 'all' || device.activity_class.toLowerCase() === filters.activity.toLowerCase()) &&
-        (filters.applicationId === 'all' || appUsage.some((usage) => usage.device_id === device.device_id && usage.application_id === filters.applicationId)) &&
+        (filters.applicationId === 'all' || trendBucket !== null || appUsage.some((usage) => usage.device_id === device.device_id && usage.application_id === filters.applicationId)) &&
         (!filters.lastFrom || Boolean(activityDate && activityDate >= new Date(`${filters.lastFrom}T00:00:00`))) &&
         (!filters.lastTo || Boolean(activityDate && activityDate <= new Date(`${filters.lastTo}T23:59:59`))) &&
         (!search || searchText.includes(search.toLowerCase())) &&
-        (!trendDays || (activityDate && (PAGE_REFERENCE_TIME - activityDate.getTime()) / 86_400_000 <= Number(trendDays)))
+        matchesTrendBucket
     })
   const setFilter = (key: keyof typeof filters, value: string) => setFilters((current) => ({ ...current, [key]: value }))
   const toggleDevice = (deviceId: string) => setSelected((current) =>
@@ -242,7 +255,7 @@ export function DevicesPage() {
       </div>}
 
       {filtered.length === 0 ? <div className="content-card"><EmptyState title="No devices found" description="No devices match these filters. Change or clear the filters and try again." /></div> : (
-        <div className="table-card">
+        <div className="table-card device-table-scroll" role="region" aria-label="Device inventory table. Scroll horizontally to view all columns." tabIndex={0}>
           <table className="device-inventory-table">
             <thead><tr>
               <th><input type="checkbox" checked={selected.length === filtered.length && filtered.length > 0} onChange={toggleAll} aria-label="Select all filtered devices" /></th>

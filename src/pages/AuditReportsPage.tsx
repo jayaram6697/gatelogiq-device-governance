@@ -236,6 +236,7 @@ export function AuditReportsPage() {
   const { tenantId, workspaceId } = useScope()
   const { user } = useAuth()
   const [activeTab, setActiveTab] = useState('audit')
+  const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [filters, setFilters] = useState<AuditFilters>({
     tenantId,
@@ -294,6 +295,14 @@ export function AuditReportsPage() {
 
   const reports = reportDefinitions.map((definition) => rowsForReport(definition.id, scopedDevices))
   const categories = [...new Set(deviceAuditEvents.map(eventCategory))]
+  const advancedFilterCount = [
+    filters.deviceId !== 'all',
+    filters.userId !== 'all',
+    filters.applicationId !== 'all',
+    filters.category !== 'all',
+    filters.result !== 'all',
+    filters.correlationId.trim() !== '',
+  ].filter(Boolean).length
   const setFilter = (key: keyof AuditFilters, value: string) => setFilters((current) => ({ ...current, [key]: value }))
 
   const applyFilters = () => {
@@ -412,64 +421,89 @@ export function AuditReportsPage() {
   }
 
   return (
-    <>
+    <div className="audit-reports-page">
       <PageHeader
         title="Audit & reports"
-        actionLabel={activeTab === 'audit' ? 'Export filtered' : 'Reports catalog'}
+        actionLabel={activeTab === 'audit' ? 'Export filtered' : undefined}
         onAction={activeTab === 'audit' ? () => beginExport(null, 'CSV') : undefined}
       />
       <Tabs tabs={pageTabs} activeTab={activeTab} onChange={setActiveTab} />
 
       {activeTab === 'audit' && <>
         <section className="audit-integrity-bar" aria-label="Audit integrity" data-revision={revision}>
-          <strong>Integrity</strong>
-          <span>{integritySummary.live} live · {integritySummary.archived} archived</span>
-          <span>{integritySummary.verified} verified · {integritySummary.pending} pending · {integritySummary.failed} failed</span>
+          <div className="audit-integrity-metric">
+            <span>Audit events</span>
+            <strong>{filteredEvents.length}</strong>
+            <small>Within current filters</small>
+          </div>
+          <div className="audit-integrity-metric">
+            <span>Storage</span>
+            <strong>{integritySummary.live} live · {integritySummary.archived} archived</strong>
+            <small>Events by storage state</small>
+          </div>
+          <div className="audit-integrity-metric">
+            <span>Verification</span>
+            <strong>{integritySummary.verified} verified · {integritySummary.pending} pending · {integritySummary.failed} failed</strong>
+            <small>Current record verification state</small>
+          </div>
           <small>Mock archive verification state; cryptographic hash verification is not connected.</small>
         </section>
         <section className="audit-panel">
-          <div className="audit-filters">
-            <label>Date from<input type="date" value={filters.dateFrom} onChange={(event) => setFilter('dateFrom', event.target.value)} /></label>
-            <label>Date to<input type="date" value={filters.dateTo} onChange={(event) => setFilter('dateTo', event.target.value)} /></label>
-            <label>Tenant<select value={filters.tenantId} onChange={(event) => { setFilter('tenantId', event.target.value); setFilter('workspaceId', 'all') }}>
-              {auditTenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.name}</option>)}
-            </select></label>
-            <label>Workspace<select value={filters.workspaceId} onChange={(event) => setFilter('workspaceId', event.target.value)}>
-              <option value="all">All allowed workspaces</option>{auditWorkspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
-            </select></label>
-            <label>Actor<select value={filters.actorId} onChange={(event) => setFilter('actorId', event.target.value)}>
-              <option value="all">All actors</option>{auditUsers.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}
-            </select></label>
-            <label>Device<select value={filters.deviceId} onChange={(event) => setFilter('deviceId', event.target.value)}>
-              <option value="all">All devices</option>{auditDevices.map((device) => <option key={device.device_id} value={device.device_id}>{device.name}</option>)}
-            </select></label>
-            <label>User<select value={filters.userId} onChange={(event) => setFilter('userId', event.target.value)}>
-              <option value="all">All users</option>{auditUsers.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}
-            </select></label>
-            <label>Application<select value={filters.applicationId} onChange={(event) => setFilter('applicationId', event.target.value)}>
-              <option value="all">All applications</option>{applications.map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}
-            </select></label>
-            <label>Event category<select value={filters.category} onChange={(event) => setFilter('category', event.target.value)}>
-              <option value="all">All categories</option>{categories.map((category) => <option key={category} value={category}>{category}</option>)}
-            </select></label>
-            <label>Result<select value={filters.result} onChange={(event) => setFilter('result', event.target.value)}>
-              <option value="all">All results</option>{['success', 'failure', 'denied', 'pending'].map((result) => <option key={result} value={result}>{result}</option>)}
-            </select></label>
-            <label>Correlation ID<input value={filters.correlationId} onChange={(event) => setFilter('correlationId', event.target.value)} placeholder="Search trace ID" /></label>
+          <div className="audit-filter-card">
+            <div className="audit-filter-heading">
+              <div><h2>Filter events</h2><p>Choose a time range and scope, or refine by event details.</p></div>
+              <button type="button" className="secondary-button" aria-expanded={advancedFiltersOpen} aria-controls="audit-advanced-filters" onClick={() => setAdvancedFiltersOpen((open) => !open)}>
+                {advancedFiltersOpen ? 'Fewer filters' : 'More filters'}
+                {advancedFilterCount > 0 && <span className="audit-active-filter-count">{advancedFilterCount} active</span>}
+              </button>
+            </div>
+            <div className="audit-filters audit-primary-filters">
+              <label>Date from<input type="date" value={filters.dateFrom} onChange={(event) => setFilter('dateFrom', event.target.value)} /></label>
+              <label>Date to<input type="date" value={filters.dateTo} onChange={(event) => setFilter('dateTo', event.target.value)} /></label>
+              <label>Tenant<select value={filters.tenantId} onChange={(event) => { setFilter('tenantId', event.target.value); setFilter('workspaceId', 'all') }}>
+                {auditTenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.name}</option>)}
+              </select></label>
+              <label>Workspace<select value={filters.workspaceId} onChange={(event) => setFilter('workspaceId', event.target.value)}>
+                <option value="all">All allowed workspaces</option>{auditWorkspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
+              </select></label>
+              <label>Actor<select value={filters.actorId} onChange={(event) => setFilter('actorId', event.target.value)}>
+                <option value="all">All actors</option>{auditUsers.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}
+              </select></label>
+            </div>
+            <div className="audit-filters audit-advanced-filters" id="audit-advanced-filters" hidden={!advancedFiltersOpen}>
+              <label>Device<select value={filters.deviceId} onChange={(event) => setFilter('deviceId', event.target.value)}>
+                <option value="all">All devices</option>{auditDevices.map((device) => <option key={device.device_id} value={device.device_id}>{device.name}</option>)}
+              </select></label>
+              <label>User<select value={filters.userId} onChange={(event) => setFilter('userId', event.target.value)}>
+                <option value="all">All users</option>{auditUsers.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}
+              </select></label>
+              <label>Application<select value={filters.applicationId} onChange={(event) => setFilter('applicationId', event.target.value)}>
+                <option value="all">All applications</option>{applications.map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}
+              </select></label>
+              <label>Event category<select value={filters.category} onChange={(event) => setFilter('category', event.target.value)}>
+                <option value="all">All categories</option>{categories.map((category) => <option key={category} value={category}>{category}</option>)}
+              </select></label>
+              <label>Result<select value={filters.result} onChange={(event) => setFilter('result', event.target.value)}>
+                <option value="all">All results</option>{['success', 'failure', 'denied', 'pending'].map((result) => <option key={result} value={result}>{result}</option>)}
+              </select></label>
+              <label>Correlation ID<input value={filters.correlationId} onChange={(event) => setFilter('correlationId', event.target.value)} placeholder="Search trace ID" /></label>
+            </div>
+            {filterError && <p className="validation-message" role="alert">{filterError}</p>}
+            <div className="audit-filter-actions">
+              <button type="button" className="secondary-button" onClick={applyFilters}>Apply filters</button>
+              <button type="button" className="secondary-button" onClick={() => beginExport(null, 'JSON')}>Export JSON</button>
+              <span>{filteredEvents.length} event{filteredEvents.length === 1 ? '' : 's'}</span>
+            </div>
+            {exportedNote && <p className="watermark-note" role="status">{exportedNote}</p>}
           </div>
-          {filterError && <p className="validation-message" role="alert">{filterError}</p>}
-          <div className="audit-filter-actions">
-            <button type="button" className="secondary-button" onClick={applyFilters}>Apply filters</button>
-            <button type="button" className="secondary-button" onClick={() => beginExport(null, 'JSON')}>Export JSON</button>
-            <span>{filteredEvents.length} event{filteredEvents.length === 1 ? '' : 's'}</span>
-          </div>
-          {exportedNote && <p className="watermark-note" role="status">{exportedNote}</p>}
           {!canReadAudit && <p className="error-state" role="alert">Audit read permission is required to view these records.</p>}
           {!loaded && <div className="loading-state" role="status">Loading audit events…</div>}
           {loaded && canReadAudit && filteredEvents.length === 0 && <div className="content-card"><EmptyState title="No audit events found" description="No events match the active tenant, workspace and filter criteria." /></div>}
-          {loaded && canReadAudit && filteredEvents.length > 0 && <div className="table-card audit-table-card">
-            <table>
-              <thead><tr><th>UTC timestamp</th><th>Event</th><th>Actor</th><th>Device reference</th><th>Target</th><th>Result</th><th>Reason</th><th>Source IP</th><th>Correlation ID</th></tr></thead>
+          {loaded && canReadAudit && filteredEvents.length > 0 && <div className="table-card audit-table-card audit-table-scroll" role="region" aria-label="Audit event list. Select a row to inspect the full event details." tabIndex={0}>
+            <table className="audit-event-table">
+              <thead><tr>
+                <th>UTC timestamp</th><th>Event</th><th>Actor</th><th className="audit-optional-column">Device reference</th><th>Target</th><th>Result</th><th className="audit-optional-column">Reason</th><th className="audit-optional-column">Source IP</th><th className="audit-optional-column">Correlation ID</th>
+              </tr></thead>
               <tbody>{filteredEvents.map((event) => {
                 const device = deviceForEvent(event)
                 return <tr key={event.audit_event_id} tabIndex={0} role="button" aria-label={`Open audit event ${event.event_type ?? event.action}`} onClick={() => setSelectedEvent(event)} onKeyDown={(keyboardEvent) => {
@@ -479,11 +513,14 @@ export function AuditReportsPage() {
                   }
                 }}>
                   <td>{utcTimestamp(event.occurred_at_utc ?? event.timestamp)}</td>
-                  <td>{event.event_type ?? event.action}</td>
+                  <td>{event.event_type ?? event.action}<small className="table-subtext">{eventCategory(event)}</small></td>
                   <td>{event.actor_name}<small className="table-subtext">{event.actor_type ?? 'administrator'}</small></td>
-                  <td>{device ? `${device.name} · ${device.device_id}` : event.device_id ?? '—'}</td>
+                  <td className="audit-optional-column">{device ? `${device.name} · ${device.device_id}` : event.device_id ?? '—'}</td>
                   <td>{event.target_type}:{event.target_id}</td>
-                  <td>{event.result}</td><td>{event.reason}</td><td>{event.ip_address}</td><td>{event.correlation_id ?? 'Not recorded'}</td>
+                  <td><span className="audit-result" data-result={event.result}>{event.result}</span></td>
+                  <td className="audit-optional-column">{event.reason}</td>
+                  <td className="audit-optional-column">{event.ip_address}</td>
+                  <td className="audit-optional-column">{event.correlation_id ?? 'Not recorded'}</td>
                 </tr>
               })}</tbody>
             </table>
@@ -492,16 +529,18 @@ export function AuditReportsPage() {
       </>}
 
       {activeTab === 'reports' && <section className="standard-reports">
-        <p className="scope-note">Previews and exports are limited to {tenants.find((tenant) => tenant.id === tenantId)?.name ?? tenantId} / {workspaceId === 'all' ? 'all allowed workspaces' : workspaces.find((workspace) => workspace.id === workspaceId)?.name ?? workspaceId}.</p>
+        <p className="scope-note audit-scope-note">Previews and exports are limited to {tenants.find((tenant) => tenant.id === tenantId)?.name ?? tenantId} / {workspaceId === 'all' ? 'all allowed workspaces' : workspaces.find((workspace) => workspace.id === workspaceId)?.name ?? workspaceId}.</p>
         {!loaded && <div className="loading-state" role="status">Loading standard reports…</div>}
         {loaded && reports.map((report) => <article className="standard-report-card" key={report.id}>
           <div className="standard-report-heading"><div><h2>{report.name}</h2><p>{report.description}</p></div>
             <button type="button" className="secondary-button" onClick={() => beginExport(report, 'CSV')} disabled={!canExport}>Export CSV</button></div>
-          {report.rows.length ? <div className="table-card"><table>
-            <thead><tr>{report.columns.map((column) => <th key={column}>{column}</th>)}</tr></thead>
-            <tbody>{report.rows.slice(0, 4).map((row, index) => <tr key={`${report.id}-${index}`}>{report.columns.map((column) => <td key={column}>{row[column]}</td>)}</tr>)}</tbody>
-          </table></div> : <EmptyState title="No report data" description="There are no records in the active scope for this report." />}
-          <small>Previewing {Math.min(4, report.rows.length)} of {report.rows.length} rows.</small>
+          {report.rows.length ? <details className="standard-report-preview">
+            <summary>Preview {Math.min(4, report.rows.length)} of {report.rows.length} rows</summary>
+            <div className="table-card audit-report-table" role="region" aria-label={`${report.name} preview table`} tabIndex={0}><table>
+              <thead><tr>{report.columns.map((column) => <th key={column}>{column}</th>)}</tr></thead>
+              <tbody>{report.rows.slice(0, 4).map((row, index) => <tr key={`${report.id}-${index}`}>{report.columns.map((column) => <td key={column}>{row[column]}</td>)}</tr>)}</tbody>
+            </table></div>
+          </details> : <EmptyState title="No report data" description="There are no records in the active scope for this report." />}
         </article>)}
         {exportedNote && <p className="watermark-note" role="status">{exportedNote}</p>}
       </section>}
@@ -547,6 +586,6 @@ export function AuditReportsPage() {
           </div>
         </div>
       </div>}
-    </>
+    </div>
   )
 }

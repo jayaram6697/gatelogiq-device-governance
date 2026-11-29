@@ -9,6 +9,7 @@ import {
   MonitorSmartphone,
   Search,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   X,
 } from 'lucide-react'
@@ -26,7 +27,6 @@ const menuItems = [
   { label: 'Approvals', to: '/approvals', icon: ClipboardCheck },
   { label: 'Policies', to: '/policies', icon: ShieldCheck },
   { label: 'Audit & reports', to: '/audit', icon: FileBarChart },
-  { label: 'Alerts', to: '/alerts', icon: Bell },
   { label: 'Settings', to: '/settings', icon: Settings },
 ]
 
@@ -45,6 +45,7 @@ export function Layout() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [tenantId, setTenantId] = useState(tenants[0].id)
   const [workspaceId, setWorkspaceId] = useState(workspaces[0].id)
+  const [scopeMenuOpen, setScopeMenuOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [notificationOpen, setNotificationOpen] = useState(false)
   const [acknowledgingAlertId, setAcknowledgingAlertId] = useState('')
@@ -58,6 +59,7 @@ export function Layout() {
   const [supportUntil, setSupportUntil] = useState<number | null>(null)
   const [registryVersion, setRegistryVersion] = useState(0)
   const [currentTime, setCurrentTime] = useState(0)
+  const [securityDismissed, setSecurityDismissed] = useState(false)
   const location = useLocation()
   const navigate = useNavigate()
   const visibleMenuItems = menuItems.filter((item) => item.to !== '/settings' || user?.role.permissions.includes('settings.manage'))
@@ -173,6 +175,7 @@ export function Layout() {
     policyFailed ? 'Policy failure detected: review access policy and non-compliant devices.' : '',
     supportMode ? `Privileged support mode is active until ${supportUntil ? formatAdminTime(new Date(supportUntil).toISOString()) : 'disabled'}.` : '',
   ].filter(Boolean)
+  const securitySummary = securityMessages.join(' ')
 
   if (!user) return null
 
@@ -220,20 +223,44 @@ export function Layout() {
             </div>}
           </div>
 
-          <span className="environment-indicator" aria-label={`Environment: ${environmentName}`}>{environmentName}</span>
+          <span className="environment-indicator" aria-label={`Environment: ${environmentName}`}>
+            <span className="environment-label-full">{environmentName}</span>
+            <span className="environment-label-short">{environmentName === 'Production' ? 'Prod' : 'Dev'}</span>
+          </span>
 
-          <div className="scope-controls" aria-label="Active tenant and workspace">
-            <label><span>Tenant</span><select value={tenantId} onChange={(event) => {
-              const nextTenantId = event.target.value
-              setTenantId(nextTenantId)
-              const firstWorkspace = workspaces.find((workspace) => workspace.tenantId === nextTenantId)
-              if (firstWorkspace) setWorkspaceId(firstWorkspace.id)
-            }}>
-              {tenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.name}</option>)}
-            </select></label>
-            <label><span>Workspace</span><select value={activeWorkspaceId} onChange={(event) => setWorkspaceId(event.target.value)}>
-              {availableWorkspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
-            </select></label>
+          <div className="scope-menu-anchor" onKeyDown={(event) => {
+            if (event.key === 'Escape') setScopeMenuOpen(false)
+          }}>
+            <button
+              className="scope-control-button"
+              type="button"
+              aria-label={`Tenant and workspace: ${activeTenant.name} / ${activeWorkspace?.name ?? 'No workspace'}. Change scope`}
+              aria-expanded={scopeMenuOpen}
+              aria-controls="scope-menu-panel"
+              onClick={() => setScopeMenuOpen((open) => !open)}
+            >
+              <span className="scope-label-full">{activeTenant.name} / {activeWorkspace?.name}</span>
+              <span className="scope-label-compact">{activeTenant.name.split(/\s+/)[0]} / {activeWorkspace?.name}</span>
+              <span className="scope-label-mini">{activeTenant.name.split(/\s+/)[0]} / {activeWorkspace?.name?.split(/\s+/)[0]}</span>
+              <ChevronDown size={16} aria-hidden="true" />
+            </button>
+            {scopeMenuOpen && <section className="scope-menu-panel" id="scope-menu-panel" aria-label="Change tenant or workspace">
+              <label>Tenant
+                <select value={tenantId} onChange={(event) => {
+                  const nextTenantId = event.target.value
+                  setTenantId(nextTenantId)
+                  const firstWorkspace = workspaces.find((workspace) => workspace.tenantId === nextTenantId)
+                  if (firstWorkspace) setWorkspaceId(firstWorkspace.id)
+                }}>
+                  {tenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.name}</option>)}
+                </select>
+              </label>
+              <label>Workspace
+                <select value={activeWorkspaceId} onChange={(event) => setWorkspaceId(event.target.value)}>
+                  {availableWorkspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
+                </select>
+              </label>
+            </section>}
           </div>
 
           <div className="notification-anchor">
@@ -262,10 +289,11 @@ export function Layout() {
           <div className="admin-menu-anchor">
             <button className="user-menu" type="button" aria-label="User menu" aria-expanded={adminMenuOpen} onClick={() => setAdminMenuOpen((open) => !open)}>
               <span className="avatar" aria-hidden="true">{user.name.charAt(0)}</span>
-              <span className="user-copy"><strong>{user.name}</strong><small>{user.role.name}</small></span>
+              <span className="user-copy"><strong className="user-first-name">{user.name.trim().split(/\s+/)[0]}</strong><small>{user.role.name}</small></span>
               <ChevronDown size={16} aria-hidden="true" />
             </button>
             {adminMenuOpen && <section className="admin-menu-panel" aria-label="Administrator options">
+              <div className="user-identity"><strong>{user.name}</strong><span>{user.role.name}</span></div>
               {user.role.permissions.includes('settings.manage') && <>
                 <strong>Privileged support access</strong>
                 <p>Time-limited to 30 minutes and recorded in the audit log.</p>
@@ -280,13 +308,15 @@ export function Layout() {
           </div>
         </header>
 
-        {securityMessages.length > 0 && <section className="security-banner" role="alert" aria-label="Security warning">
-          <strong>Security notice</strong>
-          <ul>{securityMessages.map((message) => <li key={message}>{message}</li>)}</ul>
+        {securitySummary && !securityDismissed && <section className="security-banner" role="alert" aria-label="Security warning">
+          <span className="security-banner-icon" aria-hidden="true"><ShieldAlert size={17} /></span>
+          <strong>Security alert</strong>
+          <span className="security-banner-message" title={securitySummary}>{securitySummary}</span>
+          <Link to="/alerts" className="security-review-link">Review</Link>
+          <button className="security-dismiss-button" type="button" aria-label="Dismiss security notice" onClick={() => setSecurityDismissed(true)}><X size={16} aria-hidden="true" /></button>
         </section>}
 
-        <main className="content" key={`${location.pathname}:${activeTenant.id}:${activeWorkspaceId}`} data-registry-version={registryVersion}>
-          <div className="scope-context" aria-label="Active tenant and workspace"><span>{activeTenant.name}</span><span aria-hidden="true">/</span><span>{activeWorkspace?.name}</span></div>
+        <main className={location.pathname === '/' ? 'content dashboard-content' : 'content'} key={`${location.pathname}:${activeTenant.id}:${activeWorkspaceId}`} data-registry-version={registryVersion}>
           <Outlet context={{
             tenantId: activeTenant.id,
             workspaceId: activeWorkspaceId,

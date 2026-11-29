@@ -1,64 +1,120 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import {
-  Activity,
-  AlertTriangle,
-  Archive,
-  ArrowUpRight,
-  Ban,
-  CheckCircle2,
-  CircleHelp,
-  Clock3,
-  Hourglass,
-  Moon,
-  ShieldAlert,
-  Smartphone,
-  Sparkles,
-} from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
-import { PageHeader } from '../components/PageHeader'
+import { ArrowUpRight, ChevronDown } from 'lucide-react'
 import type { ActivityTrendPoint } from '../components/ActivityTrendChart'
-import { activityEvents, alerts, applications, mdmProviders, workspaces } from '../data/mockData'
+import { useAuth } from '../auth/authContext'
+import { activityEvents, alerts, applications, mdmProviders, users, workspaces } from '../data/mockData'
 import { deviceRecords } from '../data/deviceStore'
-import { SectionCard } from './mdmShared'
-import { formatAdminTime, scopedDevices, useScope } from './mdmUtils'
+import type { Device } from '../types'
+import { formatAdminTime, PAGE_REFERENCE_TIME, scopedDevices, useScope } from './mdmUtils'
 
 const ActivityTrendChart = lazy(() => import('../components/ActivityTrendChart').then((module) => ({ default: module.ActivityTrendChart })))
 
-type Metric = { label: string; value: number; query: string; group: 'status' | 'activity'; icon: LucideIcon }
+type SummarySegment = {
+  label: string
+  value: number
+  href: string
+  tone: 'good' | 'pending' | 'blocked' | 'muted'
+}
+
+function DashboardCard({
+  title,
+  children,
+  action,
+  className = '',
+}: {
+  title: string
+  children: React.ReactNode
+  action?: React.ReactNode
+  className?: string
+}) {
+  return (
+    <section className={`dashboard-card ${className}`}>
+      <div className="dashboard-card-heading">
+        <h2>{title}</h2>
+        {action}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function SegmentedSummary({ segments, label }: { segments: SummarySegment[]; label: string }) {
+  const total = segments.reduce((sum, segment) => sum + segment.value, 0)
+
+  return (
+    <div className="dashboard-summary">
+      <div
+        className="dashboard-segment-bar"
+        role="img"
+        aria-label={`${label}; counts are based on current device data`}
+      >
+        {segments.filter((segment) => segment.value > 0).map((segment) => (
+          <span
+            key={segment.label}
+            className={`dashboard-segment dashboard-segment-${segment.tone}`}
+            style={{ flexGrow: segment.value / Math.max(total, 1) }}
+          />
+        ))}
+      </div>
+      <div className="dashboard-summary-legend">
+        {segments.map((segment) => (
+          <Link className="dashboard-legend-item" key={segment.label} to={segment.href}>
+            <span className={`dashboard-legend-dot dashboard-segment-${segment.tone}`} aria-hidden="true" />
+            <span className="dashboard-legend-label">{segment.label}</span>
+            <strong>{segment.value}</strong>
+          </Link>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function timeAgo(value: string | null | undefined) {
+  if (!value) return 'Time unavailable'
+  const timestamp = new Date(value).getTime()
+  if (Number.isNaN(timestamp)) return 'Time unavailable'
+  const minutes = Math.max(0, Math.floor((PAGE_REFERENCE_TIME - timestamp) / 60_000))
+  if (minutes < 1) return 'Just now'
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h ago`
+  const days = Math.floor(hours / 24)
+  return `${days}d ago`
+}
+
+function timeSinceCreated(device: Device) {
+  return timeAgo(device.created_at)
+}
 
 export function DashboardPage() {
   const navigate = useNavigate()
-  const { tenantId, workspaceId } = useScope()
+  const { user } = useAuth()
+  const { tenantId, workspaceId, tenantName, workspaceName } = useScope()
   const [trendPeriod, setTrendPeriod] = useState<'daily' | 'weekly'>('daily')
   const [trendWorkspace, setTrendWorkspace] = useState(workspaceId)
   const [applicationId, setApplicationId] = useState('')
 
+  const canReadDevices = user?.role.permissions.includes('devices.read') ?? false
+  const canManageDevices = user?.role.permissions.includes('devices.manage') ?? false
   const currentDevices = scopedDevices(deviceRecords, tenantId, workspaceId)
-  const statusMetrics: Metric[] = [
-    { label: 'Total enrolled', value: currentDevices.length, query: '', group: 'status', icon: Smartphone },
-    { label: 'Pending approval', value: currentDevices.filter((device) => device.approval_state === 'pending').length, query: 'approval=pending', group: 'status', icon: Hourglass },
-    { label: 'Approved', value: currentDevices.filter((device) => device.approval_state === 'approved').length, query: 'approval=approved', group: 'status', icon: CheckCircle2 },
-    { label: 'Non-compliant', value: currentDevices.filter((device) => device.compliance_state === 'noncompliant').length, query: 'compliance=noncompliant', group: 'status', icon: AlertTriangle },
-    { label: 'Suspended', value: currentDevices.filter((device) => device.lifecycle_state === 'suspended').length, query: 'lifecycle=suspended', group: 'status', icon: Ban },
-    { label: 'Revoked', value: currentDevices.filter((device) => device.approval_state === 'revoked').length, query: 'approval=revoked', group: 'status', icon: ShieldAlert },
-    { label: 'Retired', value: currentDevices.filter((device) => device.lifecycle_state === 'retired').length, query: 'lifecycle=retired', group: 'status', icon: Archive },
+  const waitingDevices = currentDevices.filter((device) => device.approval_state === 'pending')
+  const statusSegments: SummarySegment[] = [
+    { label: 'Approved', value: currentDevices.filter((device) => device.approval_state === 'approved').length, href: `/devices?approval=approved&workspaceId=${workspaceId}`, tone: 'good' },
+    { label: 'Pending approval', value: currentDevices.filter((device) => device.approval_state === 'pending').length, href: `/devices?approval=pending&workspaceId=${workspaceId}`, tone: 'pending' },
+    { label: 'Non-compliant', value: currentDevices.filter((device) => device.compliance_state === 'noncompliant').length, href: `/devices?compliance=noncompliant&workspaceId=${workspaceId}`, tone: 'blocked' },
+    { label: 'Suspended', value: currentDevices.filter((device) => device.lifecycle_state === 'suspended').length, href: `/devices?lifecycle=suspended&workspaceId=${workspaceId}`, tone: 'blocked' },
+    { label: 'Revoked', value: currentDevices.filter((device) => device.approval_state === 'revoked').length, href: `/devices?approval=revoked&workspaceId=${workspaceId}`, tone: 'blocked' },
+    { label: 'Retired', value: currentDevices.filter((device) => device.lifecycle_state === 'retired').length, href: `/devices?lifecycle=retired&workspaceId=${workspaceId}`, tone: 'muted' },
   ]
-  const activityIcons: Record<string, LucideIcon> = {
-    'Active Today': Activity,
-    'Recently Active': Clock3,
-    Inactive: CircleHelp,
-    Dormant: Moon,
-    'Never Used': Sparkles,
-    Unknown: CircleHelp,
-  }
-  const activityMetrics: Metric[] = ['Active Today', 'Recently Active', 'Inactive', 'Dormant', 'Never Used', 'Unknown'].map((activityClass) => ({
-    label: activityClass,
-    value: currentDevices.filter((device) => device.activity_class === activityClass).length,
-    query: `activity=${activityClass}`,
-    group: 'activity',
-    icon: activityIcons[activityClass],
-  }))
+  const activitySegments: SummarySegment[] = [
+    { label: 'Active today', value: currentDevices.filter((device) => device.activity_class === 'Active Today').length, href: `/devices?activity=Active%20Today&workspaceId=${workspaceId}`, tone: 'good' },
+    { label: 'Recently active', value: currentDevices.filter((device) => device.activity_class === 'Recently Active').length, href: `/devices?activity=Recently%20Active&workspaceId=${workspaceId}`, tone: 'good' },
+    { label: 'Inactive', value: currentDevices.filter((device) => device.activity_class === 'Inactive').length, href: `/devices?activity=Inactive&workspaceId=${workspaceId}`, tone: 'pending' },
+    { label: 'Dormant', value: currentDevices.filter((device) => device.activity_class === 'Dormant').length, href: `/devices?activity=Dormant&workspaceId=${workspaceId}`, tone: 'blocked' },
+    { label: 'Never used', value: currentDevices.filter((device) => device.activity_class === 'Never Used').length, href: `/devices?activity=Never%20Used&workspaceId=${workspaceId}`, tone: 'muted' },
+    { label: 'Unknown', value: currentDevices.filter((device) => device.activity_class === 'Unknown').length, href: `/devices?activity=Unknown&workspaceId=${workspaceId}`, tone: 'muted' },
+  ]
   const trendEvents = useMemo(() => activityEvents.filter((event) =>
     event.tenant_id === tenantId &&
     (trendWorkspace === 'all' || event.workspace_id === trendWorkspace) &&
@@ -68,10 +124,10 @@ export function DashboardPage() {
     const bucketSize = trendPeriod === 'daily' ? 1 : 7
     const startAgeDays = (6 - index) * bucketSize
     const matching = trendEvents.filter((event) => {
-      const ageDays = Math.floor((Date.now() - new Date(event.occurred_at).getTime()) / 86_400_000)
+      const ageDays = Math.floor((PAGE_REFERENCE_TIME - new Date(event.occurred_at).getTime()) / 86_400_000)
       return ageDays >= startAgeDays && ageDays < startAgeDays + bucketSize
     })
-    const endDate = new Date()
+    const endDate = new Date(PAGE_REFERENCE_TIME)
     endDate.setDate(endDate.getDate() - startAgeDays)
     const startDate = new Date(endDate)
     startDate.setDate(startDate.getDate() - bucketSize + 1)
@@ -79,119 +135,177 @@ export function DashboardPage() {
       ? endDate.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' })
       : `${startDate.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' })}–${endDate.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' })}`
     return {
-    date: dateLabel,
+      date: dateLabel,
       activeDevices: new Set(matching.map((event) => event.device_id)).size,
       sessions: matching.filter((event) => event.type === 'app_usage' || event.type === 'login').length,
     }
   }), [trendEvents, trendPeriod])
+  const hasTrendData = trendPoints.some((point) => point.activeDevices > 0 || point.sessions > 0)
   const tenantWorkspaces = workspaces.filter((workspace) => workspace.tenantId === tenantId)
-  const tenantAlerts = alerts.filter((alert) => alert.tenant_id === tenantId && alert.workspace_id === workspaceId && alert.status !== 'resolved')
-  const staleDeviceCount = currentDevices.filter((device) => Object.values(device.last_used_signals).some((signal) => signal.freshness === 'stale')).length
-  const integrationErrors = mdmProviders.filter((provider) => provider.status === 'error')
-  const lastSync = mdmProviders
-    .map((provider) => provider.last_sync_at)
-    .filter((timestamp): timestamp is string => Boolean(timestamp))
-    .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0]
+  const trendApplications = applications.filter((application) =>
+    trendWorkspace === 'all' || !application.workspace_ids || application.workspace_ids.includes(trendWorkspace),
+  )
+  const latestAlerts = alerts
+    .filter((alert) => alert.tenant_id === tenantId && alert.workspace_id === workspaceId && alert.status !== 'resolved')
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+    .slice(0, 4)
+  const integrationErrors = mdmProviders.filter((provider) => provider.status === 'error').length
 
-  const metricUrl = (metric: Metric) => {
-    const params = new URLSearchParams()
-    if (metric.query) params.set(metric.query.split('=')[0], metric.query.split('=').slice(1).join('='))
-    params.set('workspaceId', workspaceId)
+  const deviceUrl = (filters: Record<string, string>) => {
+    const params = new URLSearchParams({ ...filters, workspaceId })
     return `/devices?${params.toString()}`
   }
-  const trendUrl = (ageDays: number) => {
-    const params = new URLSearchParams({ workspaceId: trendWorkspace, trendDays: String(ageDays) })
+  const trendUrl = (index: number) => {
+    const bucketSize = trendPeriod === 'daily' ? 1 : 7
+    const startAgeDays = (6 - index) * bucketSize
+    const params = new URLSearchParams({
+      workspaceId: trendWorkspace,
+      trendStartAgeDays: String(startAgeDays),
+      trendBucketSizeDays: String(bucketSize),
+    })
     if (applicationId) params.set('applicationId', applicationId)
     return `/devices?${params.toString()}`
   }
 
   return (
-    <>
-      <PageHeader title="Dashboard" actionLabel="View devices" onAction={() => navigate('/devices')} />
-      <SectionCard title="Device status">
-        <div className="metric-grid status-metrics">
-          {statusMetrics.map((metric) => (
-            <Link key={metric.label} className="metric-card" to={metricUrl(metric)}>
-              <span className="dashboard-metric-heading"><span className="dashboard-metric-icon"><metric.icon size={18} aria-hidden="true" /></span><span className="dashboard-metric-hint">View <ArrowUpRight size={14} aria-hidden="true" /></span></span>
-              <strong className="dashboard-metric-value">{metric.value}</strong>
-              <span className="dashboard-metric-label">{metric.label}</span>
-            </Link>
-          ))}
+    <div className="dashboard-page">
+      <header className="dashboard-title-row">
+        <div>
+          <h1>What needs your attention today?</h1>
+          <p>{tenantName} / {workspaceName}</p>
         </div>
-      </SectionCard>
+      </header>
 
-      <SectionCard title="Device activity">
-        <div className="metric-grid activity-metrics">
-          {activityMetrics.map((metric) => (
-            <Link key={metric.label} className="metric-card" to={metricUrl(metric)}>
-              <span className="dashboard-metric-heading"><span className="dashboard-metric-icon"><metric.icon size={18} aria-hidden="true" /></span><span className="dashboard-metric-hint">View <ArrowUpRight size={14} aria-hidden="true" /></span></span>
-              <strong className="dashboard-metric-value">{metric.value}</strong>
-              <span className="dashboard-metric-label">{metric.label}</span>
-            </Link>
-          ))}
-        </div>
-      </SectionCard>
+      {canReadDevices && <>
+        <section className="dashboard-priority-grid" aria-label="Device priorities">
+          <Link className="dashboard-priority-card" to="/approvals">
+            <span className="dashboard-priority-heading">Waiting for approval <ArrowUpRight size={16} aria-hidden="true" /></span>
+            <strong>{waitingDevices.length}</strong>
+            <span className="dashboard-priority-hint">Review and decide</span>
+          </Link>
+          <Link className="dashboard-priority-card" to={deviceUrl({ compliance: 'noncompliant' })}>
+            <span className="dashboard-priority-heading">Needs a fix (non-compliant) <ArrowUpRight size={16} aria-hidden="true" /></span>
+            <strong>{currentDevices.filter((device) => device.compliance_state === 'noncompliant').length}</strong>
+            <span className="dashboard-priority-hint">Resolve compliance issues</span>
+          </Link>
+          <Link className="dashboard-priority-card" to={deviceUrl({ activity: 'Inactive' })}>
+            <span className="dashboard-priority-heading">Inactive devices <ArrowUpRight size={16} aria-hidden="true" /></span>
+            <strong>{currentDevices.filter((device) => device.activity_class === 'Inactive').length}</strong>
+            <span className="dashboard-priority-hint">Check recent activity</span>
+          </Link>
+          <Link className="dashboard-priority-card" to={deviceUrl({})}>
+            <span className="dashboard-priority-heading">All devices <ArrowUpRight size={16} aria-hidden="true" /></span>
+            <strong>{currentDevices.length}</strong>
+            <span className="dashboard-priority-hint">View this workspace</span>
+          </Link>
+        </section>
 
-      <SectionCard title="Activity trend" className="trend-card">
-        <div className="filter-row">
-          <label>Period
-            <select value={trendPeriod} onChange={(event) => setTrendPeriod(event.target.value as 'daily' | 'weekly')}>
-              <option value="daily">Daily</option><option value="weekly">Weekly</option>
-            </select>
-          </label>
-          <label>Workspace
-            <select value={trendWorkspace} onChange={(event) => setTrendWorkspace(event.target.value)}>
-              <option value="all">All workspaces</option>
-              {tenantWorkspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
-            </select>
-          </label>
-          <label>Application
-            <select value={applicationId} onChange={(event) => setApplicationId(event.target.value)}>
-              <option value="">All applications</option>
-              {applications.map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}
-            </select>
-          </label>
-        </div>
-        <div
-          className="activity-trend-chart"
-          role="img"
-          aria-label={`${trendPeriod} active devices and PWA sessions. Select a date to view matching devices.`}
-        >
-          <Suspense fallback={<div className="chart-loading-state">Loading activity trend…</div>}>
-            <ActivityTrendChart points={trendPoints} onSelectDate={(index) => navigate(trendUrl((6 - index) * (trendPeriod === 'daily' ? 1 : 7)))} />
-          </Suspense>
-        </div>
-      </SectionCard>
+        <div className="dashboard-columns">
+          <div className="dashboard-column">
+            {canManageDevices && <DashboardCard
+              title="Needs your OK"
+              action={<Link className="dashboard-text-link" to="/approvals">See all</Link>}
+            >
+              {waitingDevices.length === 0 ? <p className="dashboard-empty-copy">Nothing is waiting for approval.</p> : (
+                <ul className="dashboard-approval-list">
+                  {waitingDevices.slice(0, 3).map((device) => {
+                    const person = users.find((item) => item.id === device.assigned_user_id)?.name ?? 'Unassigned'
+                    return <li key={device.device_id}>
+                      <span className="dashboard-device-avatar" aria-hidden="true">{device.name.charAt(0).toUpperCase()}</span>
+                      <span className="dashboard-approval-copy">
+                        <strong>{device.name}</strong>
+                        <span>{person} · {timeSinceCreated(device)}</span>
+                      </span>
+                      <Link className="dashboard-review-link" to="/approvals" aria-label={`Review ${device.name}`}>Review</Link>
+                    </li>
+                  })}
+                </ul>
+              )}
+            </DashboardCard>}
 
-      <div className="dashboard-lower">
-        <SectionCard title="MDM health">
-          <dl className="health-list">
-            <div><dt><span className="health-icon"><Activity size={17} aria-hidden="true" /></span>Last successful sync</dt><dd>{formatAdminTime(lastSync)}</dd></div>
-            <div><dt><span className="health-icon"><Clock3 size={17} aria-hidden="true" /></span>Devices with stale data</dt><dd>{staleDeviceCount}</dd></div>
-            <div><dt><span className="health-icon"><AlertTriangle size={17} aria-hidden="true" /></span>Integration errors</dt><dd>{integrationErrors.length}</dd></div>
-            <div><dt><span className="health-icon"><Hourglass size={17} aria-hidden="true" /></span>Approval queue backlog</dt><dd>{currentDevices.filter((device) => device.approval_state === 'pending').length}</dd></div>
-          </dl>
-          <div className="provider-list">
-            {mdmProviders.map((provider) => (
-              <div key={provider.id}><span><span className={`severity-dot severity-${provider.status === 'connected' ? 'low' : 'high'}`} />{provider.name}</span><span>{provider.status} · {formatAdminTime(provider.last_sync_at)}</span></div>
-            ))}
+            <DashboardCard title="Device status">
+              <SegmentedSummary segments={statusSegments} label="Device status summary" />
+              <p className="dashboard-status-note">Approval and compliance counts are separate.</p>
+            </DashboardCard>
           </div>
-        </SectionCard>
-        <SectionCard title="Alerts">
-          {tenantAlerts.length === 0 ? <p className="muted-copy">No open alerts for this tenant.</p> : (
-            <ul className="alert-list">
-              {tenantAlerts.slice(0, 5).map((alert) => (
-                <li key={alert.id}>
-                  <span className={`alert-item-icon severity-${alert.severity}`}><ShieldAlert size={17} aria-hidden="true" /></span>
-                  <div><strong>{alert.title}</strong><p>{alert.message}</p><small>{formatAdminTime(alert.created_at)}</small></div>
-                  <span className={`severity-dot severity-${alert.severity}`} aria-label={`${alert.severity} severity`} />
-                  {alert.device_id && <Link to={`/devices/${alert.device_id}`} aria-label={`Open ${alert.title}`}>Open</Link>}
-                </li>
-              ))}
-            </ul>
-          )}
-        </SectionCard>
-      </div>
-    </>
+
+          <div className="dashboard-column">
+            <DashboardCard
+              title="Latest alerts"
+              action={<Link className="dashboard-text-link" to="/alerts">See all alerts</Link>}
+            >
+              {latestAlerts.length === 0 ? <p className="dashboard-empty-copy">No recent alerts.</p> : (
+                <ul className="dashboard-alert-list">
+                  {latestAlerts.map((alert) => (
+                    <li key={alert.id}>
+                      <span className={`severity-dot severity-${alert.severity}`} aria-hidden="true" />
+                      <span className={`dashboard-alert-severity dashboard-alert-${alert.severity}`}>{alert.severity}</span>
+                      <Link to={alert.device_id ? `/devices/${alert.device_id}` : '/alerts'}>{alert.title}</Link>
+                      <time dateTime={alert.created_at} title={formatAdminTime(alert.created_at)}>{timeAgo(alert.created_at)}</time>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </DashboardCard>
+
+            <DashboardCard title="Connections">
+              <ul className="dashboard-connection-list">
+                {mdmProviders.map((provider) => (
+                  <li key={provider.id}>
+                    <span className={`severity-dot severity-${provider.status === 'connected' ? 'low' : 'high'}`} aria-hidden="true" />
+                    <span className="dashboard-connection-name">{provider.name}</span>
+                    <span className="dashboard-connection-status">{provider.status === 'connected' ? 'Connected' : provider.status}</span>
+                    <time dateTime={provider.last_sync_at ?? undefined} title={formatAdminTime(provider.last_sync_at)}>
+                      {provider.last_sync_at ? timeAgo(provider.last_sync_at) : 'No sync yet'}
+                    </time>
+                  </li>
+                ))}
+              </ul>
+              {integrationErrors > 0 && <p className="dashboard-integration-errors">{integrationErrors} integration {integrationErrors === 1 ? 'error' : 'errors'}</p>}
+            </DashboardCard>
+          </div>
+        </div>
+
+        <DashboardCard title="Device activity" className="dashboard-activity-card">
+          <SegmentedSummary segments={activitySegments} label="Device activity summary" />
+        </DashboardCard>
+      </>}
+
+      {canReadDevices && <DashboardCard title="Activity trend" className="dashboard-trend-card">
+        <details className="dashboard-filters">
+          <summary><ChevronDown size={16} aria-hidden="true" />Filters</summary>
+          <div className="dashboard-filter-fields">
+            <label>Period
+              <select value={trendPeriod} onChange={(event) => setTrendPeriod(event.target.value as 'daily' | 'weekly')}>
+                <option value="daily">Daily</option><option value="weekly">Weekly</option>
+              </select>
+            </label>
+            <label>Workspace
+              <select value={trendWorkspace} onChange={(event) => setTrendWorkspace(event.target.value)}>
+                <option value="all">All workspaces</option>
+                {tenantWorkspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
+              </select>
+            </label>
+            <label>Application
+              <select value={applicationId} onChange={(event) => setApplicationId(event.target.value)}>
+                <option value="">All applications</option>
+                {trendApplications.map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}
+              </select>
+            </label>
+          </div>
+        </details>
+        {hasTrendData ? (
+          <div
+            className="activity-trend-chart"
+            role="group"
+            aria-label={`${trendPeriod} active devices and PWA sessions. Select a date to view matching devices.`}
+          >
+            <Suspense fallback={<div className="chart-loading-state">Loading activity trend…</div>}>
+              <ActivityTrendChart points={trendPoints} onSelectDate={(index) => navigate(trendUrl(index))} />
+            </Suspense>
+          </div>
+        ) : <p className="dashboard-empty-copy dashboard-chart-empty">No activity yet for this period</p>}
+      </DashboardCard>}
+    </div>
   )
 }
