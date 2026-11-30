@@ -10,8 +10,8 @@ const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export function LoginPage() {
   const { user, signIn } = useAuth()
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
+  const [email, setEmail] = useState('demo.admin@gatelogiq.com')
+  const [password, setPassword] = useState('Demo@12345')
   const [showPassword, setShowPassword] = useState(false)
   const [emailError, setEmailError] = useState('')
   const [passwordError, setPasswordError] = useState('')
@@ -111,6 +111,7 @@ export function LoginPage() {
             Sign in
           </button>
         </form>
+        <small className="login-demo-note">Demo credentials are pre-filled. Click Sign in to continue.</small>
         {demoAuthEnabled && <aside className="login-demo-credentials" aria-label="Demo credentials">
           <strong>Manager demo credentials</strong>
           <span><code>approver@acme.com</code> / <code>Approver@123</code></span>
