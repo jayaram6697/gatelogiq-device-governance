@@ -1,23 +1,89 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { ClipboardCheck, MonitorSmartphone, Search, ShieldAlert, SlidersHorizontal, X } from 'lucide-react'
+import { Archive, Check, ClipboardCheck, Clock3, Eye, Info, LockKeyhole, MonitorSmartphone, Pause, Search, ShieldAlert, ShieldOff, SlidersHorizontal, Terminal, UserRound, X } from 'lucide-react'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { Tabs } from '../components/Tabs'
 import { activityEvents, appUsage, mdmProviders, users, workspaces } from '../data/mockData'
 import { deviceRecords, updateDeviceRecord, writeDeviceAudit } from '../data/deviceStore'
 import { useAuth } from '../auth/authContext'
+import { canManageDestructiveDeviceActions } from '../auth/permissions'
+import type { Device } from '../types'
 import { PlatformIcon, StateBadge } from './mdmShared'
 import { formatAdminTime, PAGE_REFERENCE_TIME, scopedDevices, useScope } from './mdmUtils'
 import { ActivityTrackingTab, RemoteCommandsTab } from './DeviceOperationsTabs'
 
-type DeviceAction = 'Approve' | 'Reject' | 'Suspend' | 'Revoke' | 'Export selected'
+type DeviceAction = 'Approve' | 'Reject' | 'Suspend' | 'Revoke' | 'Retire' | 'Export selected'
+type DeviceActionName = Exclude<DeviceAction, 'Export selected'> | 'Command'
+type DeviceActionDialog =
+  | { type: 'denied'; action: DeviceActionName; deviceName: string }
+  | { type: 'confirm'; action: Exclude<DeviceActionName, 'Command'>; deviceName: string; deviceIds: string[] }
+type DeviceStatusTone = 'approved' | 'pending' | 'revoked' | 'suspended' | 'neutral'
+
+const actionPermissionVerbs: Record<DeviceActionName, string> = {
+  Approve: 'approve',
+  Reject: 'reject',
+  Suspend: 'suspend',
+  Revoke: 'revoke',
+  Retire: 'retire',
+  Command: 'send commands to',
+}
+
+function getDeviceActionConfirmation(action: Exclude<DeviceActionName, 'Command'>, deviceName: string) {
+  switch (action) {
+    case 'Approve': return `Approve ${deviceName}? The device will be allowed to join.`
+    case 'Reject': return `Reject ${deviceName}? The join request will be declined.`
+    case 'Suspend': return `Suspend ${deviceName}? Access is paused temporarily (for example, during long leave).`
+    case 'Revoke': return `Revoke ${deviceName}? Access is cancelled permanently and immediately (for example, a stolen phone). This cannot be undone.`
+    case 'Retire': return `Retire ${deviceName}? The old device is cleanly removed (for example, after an upgrade).`
+  }
+}
+
+const actionDescriptions: Record<DeviceAction, string> = {
+  Approve: 'Approve this new device request. The device can access company apps only after it passes the required security checks.',
+  Reject: 'Reject this device request. The device will remain blocked from company apps and APIs.',
+  Suspend: "Temporarily pause this device's access. Use this when an employee is away for a while.",
+  Revoke: "Immediately cancel this device's access. Use this if the device is lost or stolen.",
+  Retire: 'Remove this device from active use while keeping its history. Use this when an employee upgrades to a new device.',
+  'Export selected': 'Download the selected device records.',
+}
+
+const panelActionDescriptions = {
+  approve: 'Approves access after review.',
+  reject: 'Blocks access from company apps.',
+  command: 'Open remote commands for this device.',
+  suspend: 'Temporarily blocks access.',
+  revoke: 'Permanently removes access.',
+  retire: 'Removes it from active use and keeps history.',
+}
+
+function getDeviceStatus(device: Device): { label: string; tone: DeviceStatusTone } {
+  if (device.approval_state === 'revoked') return { label: 'Revoked', tone: 'revoked' }
+  if (device.lifecycle_state === 'suspended') return { label: 'Suspended', tone: 'suspended' }
+  if (device.approval_state === 'pending') return { label: 'Pending', tone: 'pending' }
+  if (device.approval_state === 'approved' && ['retired', 'quarantined', 'lost', 'stolen'].includes(device.lifecycle_state)) {
+    return { label: device.lifecycle_state, tone: 'neutral' }
+  }
+  if (device.approval_state === 'approved') return { label: 'Approved', tone: 'approved' }
+  return {
+    label: device.approval_state === 'rejected' ? 'Rejected' : device.lifecycle_state.replaceAll('_', ' '),
+    tone: 'neutral',
+  }
+}
+
+function DeviceStatusBadge({ device }: { device: Device }) {
+  const status = getDeviceStatus(device)
+  const quarantinedClass = status.label === 'quarantined' ? ' device-row-status-quarantined' : ''
+  const lifecycleDuplicateClass = status.label.toLowerCase() === device.lifecycle_state.replaceAll('_', ' ') ? ' device-row-status-lifecycle-duplicate' : ''
+  return <span className={`device-row-status device-row-status-${status.tone}${quarantinedClass}${lifecycleDuplicateClass}`}>{status.label}</span>
+}
 
 export function DevicesPage() {
   const { tenantId, workspaceId } = useScope()
   const { user } = useAuth()
   const navigate = useNavigate()
   const canManageDevices = user?.role.permissions.includes('devices.manage') ?? false
+  const canManageDestructiveActions = canManageDestructiveDeviceActions(user)
   const [params] = useSearchParams()
   const queryWorkspace = params.get('workspaceId')
   const availableWorkspaceIds = workspaces.filter((workspace) => workspace.tenantId === tenantId).map((workspace) => workspace.id)
@@ -25,7 +91,9 @@ export function DevicesPage() {
   const activityParam = params.get('activity') ?? ''
   const [selected, setSelected] = useState<string[]>([])
   const [expandedDeviceId, setExpandedDeviceId] = useState<string | null>(null)
+  const [activeDeviceId, setActiveDeviceId] = useState<string | null>(null)
   const [action, setAction] = useState<DeviceAction | ''>('')
+  const [actionDialog, setActionDialog] = useState<DeviceActionDialog | null>(null)
   const [reason, setReason] = useState('')
   const [confirmed, setConfirmed] = useState(false)
   const [, setRevision] = useState(0)
@@ -34,6 +102,8 @@ export function DevicesPage() {
   const [activeTab, setActiveTab] = useState('inventory')
   const [activityLoading, setActivityLoading] = useState(false)
   const [commandRequestOpen, setCommandRequestOpen] = useState(false)
+  const sidePanelRef = useRef<HTMLElement | null>(null)
+  const panelReturnTargetRef = useRef<HTMLElement | null>(null)
   const [filters, setFilters] = useState({
     lifecycle: params.get('lifecycle') || 'all',
     approval: params.get('approval') || 'all',
@@ -51,6 +121,13 @@ export function DevicesPage() {
   const scoped = queryWorkspace === 'all'
     ? deviceRecords.filter((device) => device.tenant_id === tenantId)
     : scopedDevices(deviceRecords, tenantId, effectiveWorkspace)
+  const activeDevice = activeDeviceId ? scoped.find((device) => device.device_id === activeDeviceId) ?? null : null
+  const activeDeviceSupportsRemoteCommands = Boolean(
+    activeDevice && mdmProviders.find((provider) => provider.name === activeDevice.provider)?.capabilities.remote_commands,
+  )
+  const selectedDeviceName = selected.length === 1
+    ? scoped.find((device) => device.device_id === selected[0])?.name
+    : undefined
   const pendingApprovalCount = scoped.filter((device) => device.approval_state === 'pending').length
   const nonCompliantCount = scoped.filter((device) => device.compliance_state === 'noncompliant').length
   const trendStartAgeDays = params.get('trendStartAgeDays')
@@ -90,9 +167,93 @@ export function DevicesPage() {
     current.includes(deviceId) ? current.filter((id) => id !== deviceId) : [...current, deviceId],
   )
   const toggleAll = () => setSelected(selected.length === filtered.length ? [] : filtered.map((device) => device.device_id))
+  const openDevicePanel = (deviceId: string, trigger: HTMLElement) => {
+    const row = trigger.closest('tr')
+    panelReturnTargetRef.current = row instanceof HTMLElement ? row : trigger
+    setActiveDeviceId(deviceId)
+  }
+  const actionIsAllowed = (requestedAction: DeviceActionName) =>
+    canManageDevices && (requestedAction !== 'Revoke' && requestedAction !== 'Retire' || canManageDestructiveActions)
+  const requestDeviceAction = (requestedAction: Exclude<DeviceActionName, 'Command'>, deviceId: string, deviceName: string) => {
+    if (!actionIsAllowed(requestedAction)) {
+      setActionDialog({ type: 'denied', action: requestedAction, deviceName })
+      return
+    }
+    setActionDialog({ type: 'confirm', action: requestedAction, deviceName, deviceIds: [deviceId] })
+  }
+  const requestCommandAction = (deviceId: string, deviceName: string) => {
+    if (!actionIsAllowed('Command')) {
+      setActionDialog({ type: 'denied', action: 'Command', deviceName })
+      return
+    }
+    navigate(detailPath(deviceId, 'commands'))
+  }
+  const confirmRequestedAction = () => {
+    if (!actionDialog || actionDialog.type !== 'confirm') return
+    setSelected(actionDialog.deviceIds)
+    setReason('')
+    setConfirmed(false)
+    setAction(actionDialog.action)
+    setActionDialog(null)
+  }
+
+  useEffect(() => {
+    if (activeDeviceId) {
+      sidePanelRef.current?.focus()
+      return
+    }
+
+    if (panelReturnTargetRef.current?.isConnected) panelReturnTargetRef.current.focus()
+  }, [activeDeviceId])
+
+  useEffect(() => {
+    if (!activeDeviceId) return
+
+    const handlePanelKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        if (actionDialog) {
+          setActionDialog(null)
+        } else if (action) {
+          setAction('')
+          setReason('')
+          setConfirmed(false)
+        } else {
+          setActiveDeviceId(null)
+        }
+        return
+      }
+
+      if (event.key !== 'Tab' || action || actionDialog) return
+      const panel = sidePanelRef.current
+      if (!panel) return
+      const focusable = Array.from(panel.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      ))
+      if (focusable.length === 0) {
+        event.preventDefault()
+        panel.focus()
+        return
+      }
+
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+
+    document.addEventListener('keydown', handlePanelKeyDown)
+    return () => document.removeEventListener('keydown', handlePanelKeyDown)
+  }, [activeDeviceId, action, actionDialog])
 
   const confirmAction = () => {
     if (!action || !reason.trim() || !confirmed || !canManageDevices) return
+    if ((action === 'Revoke' || action === 'Retire') && !canManageDestructiveActions) return
     const selectedDevices = deviceRecords.filter((device) =>
       selected.includes(device.device_id) &&
       device.tenant_id === tenantId &&
@@ -134,6 +295,9 @@ export function DevicesPage() {
         } else if (action === 'Revoke') {
           const updated = updateDeviceRecord(device.device_id, device.tenant_id, { approval_state: 'revoked' })
           if (updated) writeDeviceAudit({ device: updated, action: selectedDevices.length > 1 ? 'device.bulk_revoke' : 'device.revoke', reason, before, after: { ...before, approval_state: updated.approval_state } })
+        } else if (action === 'Retire') {
+          const updated = updateDeviceRecord(device.device_id, device.tenant_id, { lifecycle_state: 'retired' })
+          if (updated) writeDeviceAudit({ device: updated, action: 'device.retire', reason, before, after: { ...before, lifecycle_state: updated.lifecycle_state } })
         }
       })
     }
@@ -191,7 +355,8 @@ export function DevicesPage() {
     <>
       <PageHeader
         title="Devices"
-        actionLabel={activeTab === 'inventory' ? 'Export selected' : activeTab === 'activity' ? 'Refresh activity' : 'New command'}
+        subtitle={activeTab === 'inventory' ? 'See registered phones and laptops in one inventory' : undefined}
+        actionLabel={activeTab === 'activity' ? 'Refresh activity' : canManageDevices ? activeTab === 'inventory' ? 'Export selected' : 'New command' : undefined}
         actionDisabled={activeTab === 'inventory' ? (!selected.length || !exportAllowed) : activeTab === 'commands' && !canManageDevices}
         actionTitle={activeTab === 'inventory' && !selected.length ? 'Select at least one device to enable export' : activeTab !== 'activity' && !canManageDevices ? 'Your role cannot do this' : undefined}
         onAction={() => {
@@ -230,9 +395,10 @@ export function DevicesPage() {
         onChange={setActiveTab}
       />
       {activeTab === 'inventory' && <>
+      <p className="device-inventory-explainer"><Info size={17} aria-hidden="true" /><span>See registered phones and laptops in one inventory, linked with the user and device IDs available in each record. This demo uses mock data; live device enrollment and automatic identity matching are not connected.</span></p>
       {queryWorkspace === 'all' && <p className="scope-note">Showing all workspaces in the active tenant. The selected tenant remains unchanged.</p>}
       {integrationUnavailable && <div className="error-state" role="alert">Provider integration unavailable. Inventory may be incomplete; check provider settings before taking action.</div>}
-      {staleInventory && <p className="scope-note">Partial inventory warning: some provider device data is stale.</p>}
+      {staleInventory && <p className="scope-note device-stale-inventory-warning"><ShieldAlert size={17} aria-hidden="true" /><span>Partial inventory warning: some provider device data is stale.</span></p>}
       <div className="filter-toolbar">
         <label className="device-search">
           <span className="sr-only">Search devices</span>
@@ -266,10 +432,13 @@ export function DevicesPage() {
         </aside>
       </div>}
 
-      {selected.length > 0 && <div className="bulk-bar">
+      {selected.length > 0 && canManageDevices && <div className="bulk-bar">
         <strong>{selected.length} selected</strong>
         <button type="button" disabled={!canManageDevices} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={() => setAction('Suspend')}>Suspend</button>
-        <button type="button" disabled={!canManageDevices} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={() => setAction('Revoke')}>Revoke</button>
+        {canManageDestructiveActions && <>
+          <button type="button" onClick={() => setAction('Revoke')}>Revoke</button>
+          <button type="button" onClick={() => setAction('Retire')}>Retire</button>
+        </>}
         <button type="button" disabled={!exportAllowed} title={!exportAllowed ? 'Your role cannot do this' : undefined} onClick={() => setAction('Export selected')}>Export selected</button>
       </div>}
 
@@ -282,25 +451,44 @@ export function DevicesPage() {
             </tr></thead>
             <tbody>{filtered.map((device) => {
               const workspace = workspaces.find((item) => item.id === device.workspace_id)
+              const assignedUser = users.find((person) => person.id === device.assigned_user_id)
+              const assignedInitials = assignedUser?.name.trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase()
               const syncAt = device.last_used_mdm.observed_at
               const syncAge = syncAt ? `${Math.max(0, Math.floor((PAGE_REFERENCE_TIME - new Date(syncAt).getTime()) / 86_400_000))} days` : 'Not available'
               return (
                 <Fragment key={device.device_id}>
-                <tr key={device.device_id}>
+                <tr
+                  key={device.device_id}
+                  className="device-inventory-row"
+                  tabIndex={0}
+                  aria-haspopup="dialog"
+                  aria-expanded={activeDeviceId === device.device_id}
+                  onClick={(event) => {
+                    if (event.target instanceof Element && event.target.closest('button, a, input, select, textarea')) return
+                    openDevicePanel(device.device_id, event.currentTarget)
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+                    event.preventDefault()
+                    openDevicePanel(device.device_id, event.currentTarget)
+                  }}
+                >
                   <td><input type="checkbox" checked={selected.includes(device.device_id)} onChange={() => toggleDevice(device.device_id)} aria-label={`Select ${device.name}`} /></td>
                   <td className="device-name-cell">
                     <span className="device-name-line">
                       <PlatformIcon platform={device.OS.platform} />
                       <span className="device-name-copy">
-                        <span className="device-name-heading"><Link className="device-link" to={detailPath(device.device_id)}>{device.name}</Link><StateBadge value={device.lifecycle_state} /></span>
+                        <span className="device-name-heading"><span className="device-link">{device.name}</span><DeviceStatusBadge device={device} /></span>
                         <small className="table-subtext">{device.device_id}</small>
                       </span>
                     </span>
                     <button type="button" className="device-more-toggle" aria-expanded={expandedDeviceId === device.device_id} aria-controls={`more-${device.device_id}`} onClick={() => setExpandedDeviceId((current) => current === device.device_id ? null : device.device_id)}>{expandedDeviceId === device.device_id ? 'Hide details' : 'More details'}</button>
                   </td>
-                  <td className="device-lifecycle-column"><StateBadge value={device.lifecycle_state} /></td>
+                  <td className={`device-lifecycle-column device-lifecycle-${device.lifecycle_state}`}><StateBadge value={device.lifecycle_state} /></td>
                   <td className="device-optional optional-platform">{device.OS.name} {device.OS.version}<small className="table-subtext">{device.OS.platform} · build {device.OS.build}</small></td>
-                  <td className="device-optional optional-assigned">{assignedName(device.assigned_user_id)}</td>
+                  <td className="device-optional optional-assigned">
+                    {assignedUser ? <span className="device-assignee"><span className="device-assignee-avatar" aria-hidden="true">{assignedInitials}</span><span>{assignedUser.name}</span></span> : <span className="device-assignee-unassigned">Unassigned</span>}
+                  </td>
                   <td className="device-optional optional-workspace">{workspace?.name ?? 'Unknown workspace'}</td>
                   <td className="device-optional optional-ownership">{device.ownership}</td>
                   <td><StateBadge value={device.approval_state} /></td>
@@ -310,14 +498,20 @@ export function DevicesPage() {
                   <td className="device-optional optional-ip" title="IP data is permission-controlled and not included in this mock inventory">Not available</td>
                   <td className="row-actions">
                     <div className="row-actions-inner">
-                    <Link to={detailPath(device.device_id)}>Details</Link>
-                    {device.approval_state === 'pending' && <>
-                      <button type="button" disabled={!canManageDevices} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={() => { setSelected([device.device_id]); setAction('Approve') }}>Approve</button>
-                      <button type="button" disabled={!canManageDevices} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={() => { setSelected([device.device_id]); setAction('Reject') }}>Reject</button>
-                    </>}
-                    {mdmProviders.find((provider) => provider.name === device.provider)?.capabilities.remote_commands && <button type="button" disabled={!canManageDevices} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={() => canManageDevices && navigate(detailPath(device.device_id, 'commands'))}>Command</button>}
-                    <button type="button" disabled={!canManageDevices} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={() => { setSelected([device.device_id]); setAction('Suspend') }}>Suspend</button>
-                    <button type="button" disabled={!canManageDevices} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={() => { setSelected([device.device_id]); setAction('Revoke') }}>Revoke</button>
+                      <button className="device-action-button device-action-details" type="button" title="View device details" onClick={(event) => {
+                        event.stopPropagation()
+                        openDevicePanel(device.device_id, event.currentTarget)
+                      }}>
+                        <Eye className="device-action-icon" aria-hidden="true" />
+                        Details
+                      </button>
+                      {device.approval_state === 'pending' && (
+                        <button className={`device-action-button device-action-approve${actionIsAllowed('Approve') ? '' : ' device-action-locked'}`} type="button" title={actionIsAllowed('Approve') ? 'Approve this device' : 'Your role cannot do this'} onClick={() => requestDeviceAction('Approve', device.device_id, device.name)}>
+                          <Check className="device-action-icon" aria-hidden="true" />
+                          Approve
+                          {!actionIsAllowed('Approve') && <LockKeyhole className="device-action-lock" aria-hidden="true" />}
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -339,15 +533,175 @@ export function DevicesPage() {
         </div>
       )}
 
-      {action && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setAction('')}>
-        <div className="modal" role="dialog" aria-modal="true" aria-labelledby="device-action-title">
+      {activeDevice && <>
+        <div className="device-panel-backdrop" aria-hidden="true" onMouseDown={() => setActiveDeviceId(null)} />
+        <aside
+          ref={sidePanelRef}
+          className="device-side-panel"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="device-panel-title"
+          tabIndex={-1}
+        >
+          <header className="device-side-panel-header">
+            <div className="device-side-panel-heading">
+              <span>Device details</span>
+              <h2 id="device-panel-title">{activeDevice.name}</h2>
+              <DeviceStatusBadge device={activeDevice} />
+            </div>
+            <button type="button" className="device-panel-close" aria-label="Close device details" onClick={() => setActiveDeviceId(null)}>
+              <X size={18} aria-hidden="true" />
+            </button>
+          </header>
+
+          <section className="device-panel-quick-info" aria-label="Quick information">
+            <h3>Quick info</h3>
+            <div className="device-quick-info-grid">
+              <article>
+                <UserRound size={17} aria-hidden="true" />
+                <div><span>Owner</span><strong>{assignedName(activeDevice.assigned_user_id)}</strong></div>
+              </article>
+              <article>
+                <MonitorSmartphone size={17} aria-hidden="true" />
+                <div><span>Platform</span><strong>{activeDevice.OS.platform}</strong></div>
+              </article>
+              <article className="device-quick-info-last-seen">
+                <Clock3 size={17} aria-hidden="true" />
+                <div>
+                  <span>Last seen</span>
+                  <strong>{formatAdminTime(activeDevice.last_used_mdm.observed_at)}</strong>
+                  <small>Source: {activeDevice.last_used_mdm.source} · {activeDevice.last_used_mdm.freshness}</small>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <div className="device-panel-actions">
+            {(activeDevice.approval_state === 'pending' || activeDeviceSupportsRemoteCommands) && <section className="device-panel-action-group">
+              <h3>Safe</h3>
+              {activeDevice.approval_state === 'pending' && <>
+                <div className="device-panel-action">
+                  <button className={`device-action-button device-action-approve${actionIsAllowed('Approve') ? '' : ' device-action-locked'}`} type="button" title={actionIsAllowed('Approve') ? 'Approve this device' : 'Your role cannot do this'} onClick={() => requestDeviceAction('Approve', activeDevice.device_id, activeDevice.name)}>
+                    <Check size={15} aria-hidden="true" />Approve
+                    {!actionIsAllowed('Approve') && <LockKeyhole className="device-action-lock" aria-hidden="true" />}
+                  </button>
+                  <p>{panelActionDescriptions.approve}</p>
+                </div>
+                <div className="device-panel-action">
+                  <button className={`device-action-button device-action-reject${actionIsAllowed('Reject') ? '' : ' device-action-locked'}`} type="button" title={actionIsAllowed('Reject') ? 'Reject request' : 'Your role cannot do this'} onClick={() => requestDeviceAction('Reject', activeDevice.device_id, activeDevice.name)}>
+                    <X size={15} aria-hidden="true" />Reject
+                    {!actionIsAllowed('Reject') && <LockKeyhole className="device-action-lock" aria-hidden="true" />}
+                  </button>
+                  <p>{panelActionDescriptions.reject}</p>
+                </div>
+              </>}
+              {activeDeviceSupportsRemoteCommands && <div className="device-panel-action">
+                <button className={`device-action-button device-action-command${actionIsAllowed('Command') ? '' : ' device-action-locked'}`} type="button" title={actionIsAllowed('Command') ? 'Send a remote command' : 'Your role cannot do this'} onClick={() => requestCommandAction(activeDevice.device_id, activeDevice.name)}>
+                  <Terminal size={15} aria-hidden="true" />Send command
+                  {!actionIsAllowed('Command') && <LockKeyhole className="device-action-lock" aria-hidden="true" />}
+                </button>
+                <p>{panelActionDescriptions.command}</p>
+              </div>}
+            </section>}
+
+            <section className="device-panel-action-group">
+              <h3>Caution</h3>
+              <div className="device-panel-action">
+                <button className={`device-action-button device-action-suspend${actionIsAllowed('Suspend') ? '' : ' device-action-locked'}`} type="button" title={actionIsAllowed('Suspend') ? 'Temporarily block access' : 'Your role cannot do this'} onClick={() => requestDeviceAction('Suspend', activeDevice.device_id, activeDevice.name)}>
+                  <Pause size={15} aria-hidden="true" />Suspend
+                  {!actionIsAllowed('Suspend') && <LockKeyhole className="device-action-lock" aria-hidden="true" />}
+                </button>
+                <p>{panelActionDescriptions.suspend}</p>
+              </div>
+            </section>
+
+            <section className="device-panel-action-group device-panel-danger-zone">
+              <h3>Danger zone</h3>
+              <div className="device-panel-action">
+                <button className={`device-action-button device-action-danger${actionIsAllowed('Revoke') ? '' : ' device-action-locked'}`} type="button" title={actionIsAllowed('Revoke') ? 'Permanently remove access' : 'Your role cannot do this'} onClick={() => requestDeviceAction('Revoke', activeDevice.device_id, activeDevice.name)}>
+                  <ShieldOff size={15} aria-hidden="true" />Revoke
+                  {!actionIsAllowed('Revoke') && <LockKeyhole className="device-action-lock" aria-hidden="true" />}
+                </button>
+                <p>{panelActionDescriptions.revoke}</p>
+              </div>
+              {activeDevice.lifecycle_state !== 'retired' && <div className="device-panel-action">
+                <button className={`device-action-button device-action-danger${actionIsAllowed('Retire') ? '' : ' device-action-locked'}`} type="button" title={actionIsAllowed('Retire') ? 'Retire device' : 'Your role cannot do this'} onClick={() => requestDeviceAction('Retire', activeDevice.device_id, activeDevice.name)}>
+                  <Archive size={15} aria-hidden="true" />Retire
+                  {!actionIsAllowed('Retire') && <LockKeyhole className="device-action-lock" aria-hidden="true" />}
+                </button>
+                <p>{panelActionDescriptions.retire}</p>
+              </div>}
+            </section>
+          </div>
+        </aside>
+      </>}
+
+      {actionDialog && <div
+        className="modal-backdrop device-feedback-modal-backdrop"
+        role="presentation"
+        onMouseDown={(event) => event.target === event.currentTarget && setActionDialog(null)}
+      >
+        <div
+          className="modal device-feedback-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="device-feedback-title"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              event.stopPropagation()
+              setActionDialog(null)
+            } else if (event.key === 'Tab') {
+              const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+              const first = buttons[0]
+              const last = buttons[buttons.length - 1]
+              if (!first || !last) return
+              if (first === last) {
+                event.preventDefault()
+              } else if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault()
+                last.focus()
+              } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault()
+                first.focus()
+              }
+            }
+          }}
+        >
+          {actionDialog.type === 'denied' ? <>
+            <h2 id="device-feedback-title">Action not allowed</h2>
+            <p>Your role ({user?.role.name ?? 'Unknown role'}) cannot {actionPermissionVerbs[actionDialog.action]} devices. Please contact your administrator.</p>
+            <div className="modal-actions"><button type="button" autoFocus onClick={() => setActionDialog(null)}>OK</button></div>
+          </> : <>
+            <h2 id="device-feedback-title">Confirm {actionDialog.action.toLowerCase()}</h2>
+            <p>{getDeviceActionConfirmation(actionDialog.action, actionDialog.deviceName)}</p>
+            <div className="modal-actions">
+              <button type="button" autoFocus onClick={() => setActionDialog(null)}>Cancel</button>
+              <button
+                className={`device-action-confirm-button device-action-confirm-${actionDialog.action.toLowerCase()}`}
+                type="button"
+                onClick={confirmRequestedAction}
+              >
+                Confirm
+              </button>
+            </div>
+          </>}
+        </div>
+      </div>}
+
+      {action && <div className="modal-backdrop device-action-modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setAction('')}>
+        <div className="modal device-action-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="device-action-title">
           <h2 id="device-action-title">{action}</h2>
-          <p>{action === 'Export selected' ? `Export ${selected.length} selected devices.` : `This action applies to ${selected.length} selected device${selected.length === 1 ? '' : 's'}.`}</p>
+          <p>{action === 'Export selected'
+            ? `Export ${selected.length} selected devices.`
+            : ['Reject', 'Suspend', 'Revoke', 'Retire'].includes(action) && selectedDeviceName
+              ? `Are you sure you want to ${action.toLowerCase()} ${selectedDeviceName}?`
+              : `${actionDescriptions[action]} This applies to ${selected.length} selected device${selected.length === 1 ? '' : 's'}.`}</p>
           <label><span>Reason</span><textarea value={reason} onChange={(event) => setReason(event.target.value)} required /></label>
           <label className="confirm-check"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />I confirm this action.</label>
           <div className="modal-actions">
             <button type="button" onClick={() => { setAction(''); setReason(''); setConfirmed(false) }}>Cancel</button>
-            <button className="primary-button" type="button" disabled={!canManageDevices || !reason.trim() || !confirmed || !selected.length || (action === 'Export selected' && !exportAllowed)} onClick={confirmAction}>Confirm</button>
+            <button className="primary-button" type="button" disabled={!canManageDevices || ((action === 'Revoke' || action === 'Retire') && !canManageDestructiveActions) || !reason.trim() || !confirmed || !selected.length || (action === 'Export selected' && !exportAllowed)} onClick={confirmAction}>Confirm</button>
           </div>
         </div>
       </div>}

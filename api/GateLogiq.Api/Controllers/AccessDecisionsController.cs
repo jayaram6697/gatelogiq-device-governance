@@ -32,7 +32,12 @@ public sealed class AccessDecisionsController(
         {
             return Ok(new AccessDecisionResponse(false, "TENANT_WORKSPACE_MISMATCH"));
         }
+        if (string.IsNullOrWhiteSpace(scope.ActorSubject))
+        {
+            return Ok(new AccessDecisionResponse(false, "USER_UNAUTHENTICATED"));
+        }
 
+        var decisionTime = DateTimeOffset.UtcNow;
         var tenant = await database.Tenants.AsNoTracking()
             .SingleOrDefaultAsync(item => item.Id == tenantId, cancellationToken);
         var device = await database.Devices.AsNoTracking()
@@ -58,68 +63,99 @@ public sealed class AccessDecisionsController(
         {
             reason = "TENANT_WORKSPACE_MISMATCH";
         }
+        else if (!scope.CanAccessWorkspace(device.WorkspaceId))
+        {
+            reason = "TENANT_WORKSPACE_MISMATCH";
+        }
         else
         {
-            var policy = await database.AccessPolicies.AsNoTracking().SingleOrDefaultAsync(
-                item => item.TenantId == tenantId && item.WorkspaceId == device.WorkspaceId,
+            var membership = await database.WorkspaceMemberships.AsNoTracking().SingleOrDefaultAsync(
+                item => item.TenantId == tenantId &&
+                        item.WorkspaceId == device.WorkspaceId &&
+                        item.UserSubject == scope.ActorSubject,
                 cancellationToken);
-            var application = await database.Applications.AsNoTracking().SingleOrDefaultAsync(
-                item => item.Id == request.ApplicationId && item.TenantId == tenantId &&
-                        item.WorkspaceId == device.WorkspaceId && item.IsActive,
-                cancellationToken);
-
-            if (policy is null || !policy.Enabled || !policy.DenyByDefault)
+            if (membership is null)
             {
-                reason = "ACCESS_POLICY_DENY";
+                reason = "TENANT_WORKSPACE_MISMATCH";
             }
-            else if (application is null)
+            else if (!membership.IsActive)
             {
-                reason = "APPLICATION_DISABLED";
-            }
-            else if (device.ApprovalState != DeviceApprovalState.Approved)
-            {
-                reason = "DEVICE_NOT_APPROVED";
-            }
-            else if (policy.RequiresApproval && device.ApprovalState != DeviceApprovalState.Approved)
-            {
-                reason = "DEVICE_NOT_APPROVED";
-            }
-            else if (device.LifecycleState != DeviceLifecycleState.Active)
-            {
-                reason = "DEVICE_UNREGISTERED";
-            }
-            else if (device.ComplianceState != DeviceComplianceState.Compliant)
-            {
-                reason = "DEVICE_NONCOMPLIANT";
-            }
-            else if (device.LastMdmSyncAt is null ||
-                     DateTimeOffset.UtcNow - device.LastMdmSyncAt > TimeSpan.FromHours(policy.MaxComplianceAgeHours))
-            {
-                reason = "COMPLIANCE_DATA_STALE";
-            }
-            else if (string.IsNullOrWhiteSpace(grantToken))
-            {
-                reason = "DEVICE_CREDENTIAL_INVALID";
+                reason = "USER_DISABLED";
             }
             else
             {
-                var grant = await database.DeviceAccessGrants.AsNoTracking().SingleOrDefaultAsync(
-                    item => item.TokenHash == DeviceAccessGrantsController.Hash(grantToken) &&
-                            item.DeviceId == device.Id &&
-                            item.ApplicationId == application.Id &&
-                            item.Subject == scope.ActorSubject &&
-                            item.ExpiresAt > DateTimeOffset.UtcNow &&
-                            item.RevokedAt == null,
+                var policy = await database.AccessPolicies.AsNoTracking().SingleOrDefaultAsync(
+                    item => item.TenantId == tenantId && item.WorkspaceId == device.WorkspaceId,
                     cancellationToken);
-                var scopes = grant is null ? [] : JsonSerializer.Deserialize<string[]>(grant.ScopesJson) ?? [];
-                if (grant is not null && scopes.Contains(request.RequestedScope, StringComparer.Ordinal))
+                if (policy is null || !policy.Enabled || !policy.DenyByDefault ||
+                    policy.MaxComplianceAgeHours is < 1 or > 720)
                 {
-                    allowed = true;
-                    reason = "ALLOW";
+                    reason = "ACCESS_POLICY_DENY";
                 }
                 else
                 {
-                    reason = "DEVICE_CREDENTIAL_INVALID";
+                    var application = await database.Applications.AsNoTracking().SingleOrDefaultAsync(
+                        item => item.Id == request.ApplicationId && item.TenantId == tenantId &&
+                                item.WorkspaceId == device.WorkspaceId && item.IsActive,
+                        cancellationToken);
+                    if (application is null)
+                    {
+                        reason = "APPLICATION_DISABLED";
+                    }
+                    else
+                    {
+                        var applicationScopes = JsonSerializer.Deserialize<string[]>(application.ScopesJson) ?? [];
+                        var userPermissions = JsonSerializer.Deserialize<string[]>(membership.PermissionsJson) ?? [];
+                        if (!applicationScopes.Contains(request.RequestedScope, StringComparer.Ordinal) ||
+                            !userPermissions.Contains(request.RequestedScope, StringComparer.Ordinal))
+                        {
+                            reason = "SCOPE_NOT_AUTHORIZED";
+                        }
+                        else if (string.IsNullOrWhiteSpace(device.ProviderDeviceId) ||
+                                 device.LifecycleState != DeviceLifecycleState.Active)
+                        {
+                            reason = "DEVICE_UNREGISTERED";
+                        }
+                        else if (device.ApprovalState != DeviceApprovalState.Approved)
+                        {
+                            reason = "DEVICE_NOT_APPROVED";
+                        }
+                        else if (device.ComplianceState != DeviceComplianceState.Compliant)
+                        {
+                            reason = "DEVICE_NONCOMPLIANT";
+                        }
+                        else if (device.LastMdmSyncAt is not DateTimeOffset lastMdmSyncAt ||
+                                 lastMdmSyncAt > decisionTime ||
+                                 decisionTime - lastMdmSyncAt > TimeSpan.FromHours(policy.MaxComplianceAgeHours))
+                        {
+                            reason = "COMPLIANCE_DATA_STALE";
+                        }
+                        else if (string.IsNullOrWhiteSpace(grantToken))
+                        {
+                            reason = "DEVICE_CREDENTIAL_INVALID";
+                        }
+                        else
+                        {
+                            var grant = await database.DeviceAccessGrants.AsNoTracking().SingleOrDefaultAsync(
+                                item => item.TokenHash == DeviceAccessGrantsController.Hash(grantToken) &&
+                                        item.DeviceId == device.Id &&
+                                        item.ApplicationId == application.Id &&
+                                        item.Subject == scope.ActorSubject &&
+                                        item.ExpiresAt > decisionTime &&
+                                        item.RevokedAt == null,
+                                cancellationToken);
+                            var scopes = grant is null ? [] : JsonSerializer.Deserialize<string[]>(grant.ScopesJson) ?? [];
+                            if (grant is not null && scopes.Contains(request.RequestedScope, StringComparer.Ordinal))
+                            {
+                                allowed = true;
+                                reason = "ALLOW";
+                            }
+                            else
+                            {
+                                reason = "DEVICE_CREDENTIAL_INVALID";
+                            }
+                        }
+                    }
                 }
             }
         }

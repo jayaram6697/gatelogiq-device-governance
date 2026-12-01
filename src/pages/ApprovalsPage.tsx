@@ -219,7 +219,7 @@ export function ApprovalsPage() {
           </section>
 
           <div className="decision-actions approval-decision-actions">
-            {(['Approve', 'Reject', 'Request remediation', 'Suspend'] as const).map((label) => (
+            {canManageDevices && (['Approve', 'Reject', 'Request remediation', 'Suspend'] as const).map((label) => (
               <button type="button" className={label === 'Approve' ? 'primary-button' : 'secondary-button'} key={label} disabled={!canManageDevices} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={() => startDecision(label)}>{label}</button>
             ))}
           </div>

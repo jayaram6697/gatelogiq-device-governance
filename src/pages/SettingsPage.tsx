@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
+import { Clock3, MapPin, Server } from 'lucide-react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { Tabs } from '../components/Tabs'
@@ -16,7 +18,7 @@ import {
 } from '../data/mockData'
 import { accessPolicyRecords } from '../data/policyStore'
 import { deviceRecords, writeAuditEvent } from '../data/deviceStore'
-import type { ApplicationPlatform, EnrollmentRequest, MdmProvider, Role } from '../types'
+import type { ApplicationPlatform, EnrollmentRequest, MdmProvider, Role, Tenant, User, Workspace } from '../types'
 import { formatAdminTime, useScope } from './mdmUtils'
 
 const settingsTabs = [
@@ -27,6 +29,19 @@ const settingsTabs = [
   { id: 'integrations', label: 'MDM integrations' },
   { id: 'enrollment', label: 'Enrollment portal' },
 ]
+
+function settingsTabFromQuery(requestedTab: string | null, canManageTenants: boolean) {
+  const tab = requestedTab?.toLowerCase() === 'mdm'
+    ? 'integrations'
+    : requestedTab?.toLowerCase()
+  const validTab = settingsTabs.find((item) => item.id === tab)?.id
+  if (validTab === 'tenants' && !canManageTenants) return 'workspaces'
+  return validTab ?? (canManageTenants ? 'tenants' : 'workspaces')
+}
+
+function settingsQueryForTab(tab: string) {
+  return tab === 'integrations' ? 'mdm' : tab
+}
 
 const platformOptions: ApplicationPlatform[] = ['iOS', 'Android', 'Windows']
 const capabilityOptions: Array<[keyof MdmProvider['capabilities'], string]> = [
@@ -47,17 +62,21 @@ function parseList(value: string) {
   return value.split(',').map((item) => item.trim()).filter(Boolean)
 }
 
-function DataState({ loading, error, empty, children }: { loading: boolean; error: string; empty: boolean; children: ReactNode }) {
+function DataState({ loading, error, empty, children, emptyContent }: { loading: boolean; error: string; empty: boolean; children: ReactNode; emptyContent?: ReactNode }) {
   if (loading) return <div className="loading-state" role="status">Loading settings records…</div>
   if (error) return <div className="error-state" role="alert">{error}</div>
-  if (empty) return <div className="content-card"><EmptyState title="No records yet" description="Add a record to configure this area." /></div>
+  if (empty) return <div className="content-card">{emptyContent ?? <EmptyState title="No records yet" description="Add a record to configure this area." />}</div>
   return <>{children}</>
 }
 
 export function SettingsPage() {
   const { tenantId, workspaceId } = useScope()
   const { user } = useAuth()
-  const [activeTab, setActiveTab] = useState('tenants')
+  const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const canManage = user?.role.permissions.includes('settings.manage') ?? false
+  const canManageTenants = user?.role.permissions.includes('tenants.manage') ?? false
+  const activeTab = settingsTabFromQuery(searchParams.get('tab'), canManageTenants)
   const [loaded, setLoaded] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
   const [formKind, setFormKind] = useState('default')
@@ -77,10 +96,21 @@ export function SettingsPage() {
   })
   const [portalReason, setPortalReason] = useState('')
   const [portalError, setPortalError] = useState('')
-  const canManage = user?.role.permissions.includes('settings.manage') ?? false
+  const visibleSettingsTabs = settingsTabs.filter((tab) =>
+    tab.id !== 'integrations' && (tab.id !== 'tenants' || canManageTenants),
+  )
   const tenantUsers = users.filter((user) => user.tenant_id === tenantId)
   const tenantWorkspaces = workspaces.filter((workspace) => workspace.tenant_id === tenantId)
-  const tenantApps = applications.filter((application) => application.workspace_ids?.includes(workspaceId) ?? true)
+  const tenantWorkspaceIds = new Set(tenantWorkspaces.map((workspace) => workspace.id))
+  const visibleRoles = roles.filter((role) =>
+    (canManageTenants || !role.tenant_id || role.tenant_id === tenantId) &&
+    (canManageTenants || !role.permissions.includes('tenants.manage')),
+  )
+  const assignableRoles = visibleRoles
+  const visibleApplications = applications.filter((application) =>
+    canManageTenants || (application.workspace_ids ?? []).some((id) => tenantWorkspaceIds.has(id)),
+  )
+  const tenantApps = visibleApplications.filter((application) => application.workspace_ids?.includes(workspaceId) ?? canManageTenants)
   const input = (key: string) => form[key] ?? ''
   const setField = (key: string, value: string) => {
     setForm((current) => ({ ...current, [key]: value }))
@@ -99,7 +129,7 @@ export function SettingsPage() {
 
   const openAddForm = (kind = 'default') => {
     setFormKind(kind)
-    setForm({})
+    setForm(activeTab === 'tenants' ? { workspace_name: 'Main workspace' } : {})
     setSelectedValues([])
     setSelectedWorkspaceIds(kind === 'user' && tenantWorkspaces.some((workspace) => workspace.id === workspaceId) ? [workspaceId] : [])
     setSelectedUsers([])
@@ -118,21 +148,28 @@ export function SettingsPage() {
     event.preventDefault()
     const errors: Record<string, string> = {}
     if (!canManage) errors.permission = 'Settings management permission is required.'
+    if (activeTab === 'tenants' && !canManageTenants) errors.permission = 'Platform tenant management permission is required.'
     if (!input('reason').trim()) errors.reason = 'Enter a reason for this change.'
 
     if (activeTab === 'tenants') {
       if (!input('name').trim()) errors.name = 'Enter a tenant name.'
       if (!input('device_limit') || !Number.isInteger(Number(input('device_limit'))) || Number(input('device_limit')) < 1) errors.device_limit = 'Enter a whole number greater than zero.'
+      if (!input('admin_name').trim()) errors.admin_name = 'Enter the main admin name.'
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input('admin_email'))) errors.admin_email = 'Enter a valid main admin email address.'
+      if (users.some((user) => user.email.toLowerCase() === input('admin_email').trim().toLowerCase())) errors.admin_email = 'A user with this email already exists.'
+      if (!input('workspace_name').trim()) errors.workspace_name = 'Enter the initial workspace name.'
+      if (!roles.some((role) => role.id === 'role-customer-admin')) errors.admin_role = 'The Customer IT Administrator role is unavailable.'
     } else if (activeTab === 'workspaces') {
       if (!input('name').trim()) errors.name = 'Enter a workspace name.'
       if (!tenantId) errors.tenant = 'Select an active tenant.'
     } else if (activeTab === 'people' && formKind === 'role') {
       if (!input('name').trim()) errors.name = 'Enter a role name.'
       if (!parseList(input('permissions')).length) errors.permissions = 'Enter at least one permission.'
+      if (!canManageTenants && parseList(input('permissions')).includes('tenants.manage')) errors.permissions = 'Only platform super administrators can grant tenant management permission.'
     } else if (activeTab === 'people') {
       if (!input('name').trim()) errors.name = 'Enter a user name.'
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input('email'))) errors.email = 'Enter a valid email address.'
-      if (!roles.some((role) => role.id === input('role_id'))) errors.role_id = 'Select a role.'
+      if (!assignableRoles.some((role) => role.id === input('role_id'))) errors.role_id = 'Select a role.'
       if (!tenantWorkspaces.some((workspace) => selectedWorkspaceIds.includes(workspace.id))) errors.workspaces = 'Select at least one workspace in the active tenant.'
       if (users.some((user) => user.email.toLowerCase() === input('email').trim().toLowerCase())) errors.email = 'A user with this email already exists.'
     } else if (activeTab === 'applications') {
@@ -161,16 +198,49 @@ export function SettingsPage() {
     const reason = input('reason').trim()
     window.setTimeout(() => {
       if (activeTab === 'tenants') {
-        const tenant = {
-          id: makeId('tenant', input('name')),
+        const tenantId = makeId('tenant', input('name'))
+        const workspaceId = makeId('workspace', input('workspace_name'))
+        const adminRole = roles.find((role) => role.id === 'role-customer-admin')
+        if (!adminRole) {
+          setSubmitting(false)
+          setFormErrors({ admin_role: 'The Customer IT Administrator role is unavailable.' })
+          return
+        }
+        const mainAdmin: User = {
+          id: makeId('user', input('admin_email')),
+          name: input('admin_name').trim(),
+          email: input('admin_email').trim(),
+          role_id: adminRole.id,
+          role: adminRole,
+          tenant_id: tenantId,
+          workspace_id: workspaceId,
+          status: 'active',
+        }
+        const tenant: Tenant = {
+          id: tenantId,
           name: input('name').trim(),
           status: 'active' as const,
           created_at: new Date().toISOString(),
           plan: input('plan') || 'Business',
           device_limit: Number(input('device_limit')),
+          primary_admin_user_id: mainAdmin.id,
+        }
+        const initialWorkspace: Workspace = {
+          id: workspaceId,
+          tenantId,
+          tenant_id: tenantId,
+          name: input('workspace_name').trim(),
+          status: 'active',
+          admin_user_ids: [mainAdmin.id],
+          user_ids: [mainAdmin.id],
+          application_ids: [],
         }
         tenants.push(tenant)
-        writeAuditEvent({ tenant_id: tenant.id, workspace_id: '', action: 'tenant.create', target_type: 'tenant', target_id: tenant.id, reason, after: { name: tenant.name, plan: tenant.plan, device_limit: tenant.device_limit }, metadata: {} })
+        workspaces.push(initialWorkspace)
+        users.push(mainAdmin)
+        writeAuditEvent({ tenant_id: tenant.id, workspace_id: '', action: 'tenant.create', target_type: 'tenant', target_id: tenant.id, reason, after: { name: tenant.name, plan: tenant.plan, device_limit: tenant.device_limit, primary_admin_user_id: mainAdmin.id }, metadata: { primary_admin_email: mainAdmin.email } })
+        writeAuditEvent({ tenant_id: tenant.id, workspace_id: initialWorkspace.id, action: 'workspace.create', target_type: 'workspace', target_id: initialWorkspace.id, reason, after: { name: initialWorkspace.name, admin_user_ids: mainAdmin.id }, metadata: {} })
+        writeAuditEvent({ tenant_id: tenant.id, workspace_id: initialWorkspace.id, action: 'user.update', target_type: 'user', target_id: mainAdmin.id, reason, after: { email: mainAdmin.email, role_id: mainAdmin.role_id, status: mainAdmin.status, workspace_ids: initialWorkspace.id }, metadata: { workspace_ids: initialWorkspace.id, main_admin: true } })
       } else if (activeTab === 'workspaces') {
         const workspace = {
           id: makeId('workspace', input('name')),
@@ -192,9 +262,10 @@ export function SettingsPage() {
           responsibilities: input('responsibilities').trim(),
           scope_description: input('scope').trim(),
           permissions: parseList(input('permissions')),
+          tenant_id: tenantId,
         }
         roles.push(role)
-        writeAuditEvent({ tenant_id: tenantId, workspace_id: workspaceId, action: 'role.update', target_type: 'role', target_id: role.id, reason, after: { name: role.name, permissions: role.permissions.join(',') }, metadata: {} })
+        writeAuditEvent({ tenant_id: tenantId, workspace_id: workspaceId, action: 'role.update', target_type: 'role', target_id: role.id, reason, after: { name: role.name, permissions: role.permissions.join(',') }, metadata: { tenant_id: tenantId } })
       } else if (activeTab === 'people') {
         const role = roles.find((item) => item.id === input('role_id'))
         const assignedWorkspaces = tenantWorkspaces.filter((workspace) => selectedWorkspaceIds.includes(workspace.id))
@@ -281,6 +352,10 @@ export function SettingsPage() {
   }
 
   const updateTenantSetting = () => {
+    if (!canManageTenants) {
+      setTenantActionError('Platform tenant management permission is required.')
+      return
+    }
     if (!tenantAction || !tenantActionReason.trim()) {
       setTenantActionError('Enter a reason for this tenant change.')
       return
@@ -329,11 +404,12 @@ export function SettingsPage() {
 
   const pages = {
     tenants: <DataState loading={!loaded} error={!Array.isArray(tenants) ? 'Tenant records could not be loaded.' : ''} empty={tenants.length === 0}>
-      <div className="table-card"><table><thead><tr><th>Tenant</th><th>Status</th><th>Plan</th><th>Device limit</th><th>Devices</th><th>Health</th><th>Support access</th><th>Created</th><th>Actions</th></tr></thead>
+      <div className="table-card"><table><thead><tr><th>Tenant</th><th>Main admin</th><th>Status</th><th>Plan</th><th>Device limit</th><th>Devices</th><th>Health</th><th>Support access</th><th>Created</th><th>Actions</th></tr></thead>
         <tbody>{tenants.map((tenant) => {
           const count = deviceRecords.filter((device) => device.tenant_id === tenant.id).length
           const health = tenant.status === 'suspended' ? 'Suspended' : mdmProviders.some((provider) => provider.status !== 'connected') ? 'Integration warning' : 'Healthy'
-          return <tr key={tenant.id}><td>{tenant.name}</td><td>{tenant.status}</td><td>{tenant.plan ?? 'Standard'}</td><td>{tenant.device_limit ?? 'Not set'}</td><td>{count}</td><td>{health}</td><td>{tenant.support_access ? 'Enabled' : 'Disabled'}</td><td>{formatAdminTime(tenant.created_at)}</td>
+          const mainAdmin = users.find((user) => user.id === tenant.primary_admin_user_id)
+          return <tr key={tenant.id}><td>{tenant.name}</td><td>{mainAdmin ? `${mainAdmin.name} (${mainAdmin.email})` : 'Not assigned'}</td><td>{tenant.status}</td><td>{tenant.plan ?? 'Standard'}</td><td>{tenant.device_limit ?? 'Not set'}</td><td>{count}</td><td>{health}</td><td>{tenant.support_access ? 'Enabled' : 'Disabled'}</td><td>{formatAdminTime(tenant.created_at)}</td>
             <td><button className="table-action" type="button" onClick={() => { setTenantAction({ tenantId: tenant.id, kind: 'status', status: tenant.status === 'active' ? 'suspended' : 'active' }); setTenantActionReason(''); setTenantActionError('') }}>{tenant.status === 'active' ? 'Suspend' : 'Activate'}</button>
               <button className="table-action" type="button" onClick={() => { setTenantAction({ tenantId: tenant.id, kind: 'support' }); setTenantActionReason(''); setTenantActionError('') }}>{tenant.support_access ? 'Revoke support' : 'Grant support'}</button></td></tr>
         })}</tbody>
@@ -350,7 +426,8 @@ export function SettingsPage() {
         </tr>)}</tbody>
       </table></div>
     </DataState>,
-    people: <DataState loading={!loaded} error={!Array.isArray(users) || !Array.isArray(roles) ? 'User and role records could not be loaded.' : ''} empty={!tenantUsers.length && !roles.length}>
+    people: <DataState loading={!loaded} error={!Array.isArray(users) || !Array.isArray(roles) ? 'User and role records could not be loaded.' : ''} empty={!tenantUsers.length && !visibleRoles.length}>
+      <p className="settings-role-explainer">Platform Super Administrators create a company, its initial workspace and its main admin in one step. This is sample data only; no invitation is sent. Customer IT Administrators manage their own company's workspaces, staff roles and device approvals; tenant boundaries keep them out of other companies' data.</p>
       <section className="settings-subsection"><div className="settings-section-heading"><h2>Users</h2><button className="secondary-button" type="button" onClick={() => openAddForm('user')}>Add user</button></div>
         {tenantUsers.length ? <div className="table-card"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Workspace</th><th>Status</th></tr></thead><tbody>
           {tenantUsers.map((user) => {
@@ -358,23 +435,44 @@ export function SettingsPage() {
             const workspaceSummary = assignedWorkspaceNames || workspaces.find((workspace) => workspace.id === user.workspace_id)?.name || user.workspace_id
             return <tr key={user.id}><td>{user.name}</td><td>{user.email}</td><td>{user.role.name}</td><td>{workspaceSummary}</td><td>{user.status}</td></tr>
           })}
-        </tbody></table></div> : <EmptyState title="No users" description="Invite a user to this tenant." />}
+        </tbody></table></div> : <EmptyState title="No users" description="Add a user record to this tenant." />}
       </section>
       <section className="settings-subsection"><div className="settings-section-heading"><h2>Roles</h2><button className="secondary-button" type="button" onClick={() => openAddForm('role')}>Add role</button></div>
-        {roles.length ? <div className="table-card"><table><thead><tr><th>Role</th><th>Responsibilities</th><th>Scope</th><th>Permissions</th></tr></thead><tbody>
-          {roles.map((role) => <tr key={role.id}><td>{role.name}</td><td>{role.responsibilities ?? 'Custom role'}</td><td>{role.scope_description ?? 'Assigned scope'}</td><td>{role.permissions.join(', ')}</td></tr>)}
+        {visibleRoles.length ? <div className="table-card"><table><thead><tr><th>Role</th><th>Responsibilities</th><th>Scope</th><th>Permissions</th></tr></thead><tbody>
+          {visibleRoles.map((role) => <tr key={role.id}><td>{role.name}</td><td>{role.responsibilities ?? 'Custom role'}</td><td>{role.scope_description ?? 'Assigned scope'}</td><td>{role.permissions.join(', ')}</td></tr>)}
         </tbody></table></div> : <EmptyState title="No roles" description="Add a role to define scoped permissions." />}
       </section>
     </DataState>,
-    applications: <DataState loading={!loaded} error={!Array.isArray(applications) ? 'Application records could not be loaded.' : ''} empty={applications.length === 0}>
+    applications: <DataState loading={!loaded} error={!Array.isArray(applications) ? 'Application records could not be loaded.' : ''} empty={visibleApplications.length === 0}>
       <div className="table-card"><table><thead><tr><th>Application</th><th>Publisher</th><th>Bundle ID</th><th>Version</th><th>Origins</th><th>Client ID</th><th>API scopes</th><th>Platforms</th><th>Workspaces</th><th>Status</th></tr></thead><tbody>
-        {applications.map((application) => <tr key={application.id}><td>{application.name}</td><td>{application.publisher}</td><td>{application.bundle_id}</td><td>{application.version}</td><td>{application.origins?.join(', ') ?? 'Not registered'}</td><td>{application.client_id ?? 'Not set'}</td><td>{application.api_scopes?.join(', ') ?? 'None'}</td><td>{application.platforms.join(', ')}</td><td>{(application.workspace_ids ?? []).map((id) => workspaces.find((workspace) => workspace.id === id)?.name ?? id).join(', ')}</td><td>{application.status ?? 'active'}</td></tr>)}
+        {visibleApplications.map((application) => <tr key={application.id}><td>{application.name}</td><td>{application.publisher}</td><td>{application.bundle_id}</td><td>{application.version}</td><td>{application.origins?.join(', ') ?? 'Not registered'}</td><td>{application.client_id ?? 'Not set'}</td><td>{application.api_scopes?.join(', ') ?? 'None'}</td><td>{application.platforms.join(', ')}</td><td>{(application.workspace_ids ?? []).filter((id) => canManageTenants || tenantWorkspaceIds.has(id)).map((id) => workspaces.find((workspace) => workspace.id === id)?.name ?? id).join(', ')}</td><td>{application.status ?? 'active'}</td></tr>)}
       </tbody></table></div>
     </DataState>,
-    integrations: <DataState loading={!loaded} error={!Array.isArray(mdmProviders) ? 'MDM integration records could not be loaded.' : ''} empty={mdmProviders.length === 0}>
-      <div className="table-card"><table><thead><tr><th>Provider</th><th>Type</th><th>Consent</th><th>Status</th><th>Sync schedule</th><th>Capabilities</th><th>Health</th><th>Last sync</th></tr></thead><tbody>
-        {mdmProviders.map((provider) => <tr key={provider.id}><td>{provider.name}</td><td>{provider.type}</td><td>{provider.consent_status ?? 'Not recorded'}</td><td>{provider.status}</td><td>{provider.sync_schedule_minutes ?? 'Not configured'} minutes</td>
-          <td>{capabilityOptions.filter(([key]) => provider.capabilities[key] === true).map(([, label]) => label).join(', ') || 'None'}</td><td>{provider.health_status ?? provider.status}</td><td>{formatAdminTime(provider.last_sync_at)}</td></tr>)}
+    integrations: <DataState
+      loading={!loaded}
+      error={!Array.isArray(mdmProviders) ? 'MDM integration records could not be loaded.' : ''}
+      empty={mdmProviders.length === 0}
+      emptyContent={<div className="mdm-empty-state"><span className="mdm-empty-icon"><Server size={22} aria-hidden="true" /></span><EmptyState title="No records yet" description="Add a record to configure this area." /></div>}
+    >
+      <div className="table-card mdm-integrations-table"><table><thead><tr><th>Provider</th><th>Type</th><th>Consent</th><th>Status</th><th>Sync schedule</th><th>Capabilities</th><th>Health</th><th>Last sync</th></tr></thead><tbody>
+        {mdmProviders.map((provider) => {
+          const capabilityLabels = capabilityOptions.filter(([key]) => provider.capabilities[key] === true).map(([, label]) => label)
+          return <tr key={provider.id}>
+            <td><span className="mdm-provider-name"><span className="mdm-provider-tile" data-provider-type={provider.type}><Server size={18} aria-hidden="true" /></span><strong>{provider.name}</strong></span></td>
+            <td>{provider.type}</td>
+            <td><span className="mdm-state-pill" data-state={provider.consent_status ?? 'not-recorded'}>{provider.consent_status ?? 'Not recorded'}</span></td>
+            <td><span className="mdm-state-pill" data-state={provider.status}>{provider.status}</span></td>
+            <td><span className="mdm-sync-schedule"><Clock3 size={15} aria-hidden="true" />{provider.sync_schedule_minutes ?? 'Not configured'} minutes</span></td>
+            <td><div className="mdm-capabilities">
+              {capabilityLabels.length ? <>
+                {capabilityLabels.slice(0, 4).map((label) => <span className="mdm-capability-chip" key={label}>{label}</span>)}
+                {capabilityLabels.length > 4 && <span className="mdm-capability-chip mdm-capability-overflow" title={capabilityLabels.slice(4).join(', ')}>+{capabilityLabels.length - 4}</span>}
+              </> : 'None'}
+            </div></td>
+            <td><span className="mdm-state-pill" data-state={provider.health_status ?? provider.status}>{provider.health_status ?? provider.status}</span></td>
+            <td>{formatAdminTime(provider.last_sync_at)}</td>
+          </tr>
+        })}
       </tbody></table></div>
     </DataState>,
     enrollment: <DataState loading={!loaded} error={!Array.isArray(enrollmentRequests) ? 'Enrollment records could not be loaded.' : ''} empty={false}>
@@ -410,6 +508,10 @@ export function SettingsPage() {
       <label>Tenant name<input value={input('name')} onChange={(event) => setField('name', event.target.value)} required /></label>
       <label>Plan<select value={input('plan') || 'Business'} onChange={(event) => setField('plan', event.target.value)}><option>Business</option><option>Enterprise</option><option>Standard</option></select></label>
       <label>Device limit<input type="number" min="1" value={input('device_limit')} onChange={(event) => setField('device_limit', event.target.value)} required /></label>
+      <label>Main admin name<input value={input('admin_name')} onChange={(event) => setField('admin_name', event.target.value)} required /></label>
+      <label>Main admin email<input type="email" value={input('admin_email')} onChange={(event) => setField('admin_email', event.target.value)} required /></label>
+      <label>Initial workspace name<input value={input('workspace_name')} onChange={(event) => setField('workspace_name', event.target.value)} required /></label>
+      <p className="data-limitation">The main admin is assigned the Customer IT Administrator role. This creates a mock user record only; no invitation is sent.</p>
     </>
     if (activeTab === 'workspaces') return <>
       <label>Workspace name<input value={input('name')} onChange={(event) => setField('name', event.target.value)} required /></label>
@@ -427,7 +529,7 @@ export function SettingsPage() {
     if (activeTab === 'people') return <>
       <label>Full name<input value={input('name')} onChange={(event) => setField('name', event.target.value)} required /></label>
       <label>Email<input type="email" value={input('email')} onChange={(event) => setField('email', event.target.value)} required /></label>
-      <label>Role<select value={input('role_id')} onChange={(event) => setField('role_id', event.target.value)}><option value="">Select a role</option>{roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}</select></label>
+      <label>Role<select value={input('role_id')} onChange={(event) => setField('role_id', event.target.value)}><option value="">Select a role</option>{assignableRoles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}</select></label>
       <fieldset className="settings-workspace-fieldset">
         <legend>Workspaces</legend>
         <div className="settings-workspace-options">
@@ -478,11 +580,24 @@ export function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="Settings" actionLabel={addLabel} actionDisabled={!canManage} actionTitle={!canManage ? 'Your role cannot do this' : undefined} onAction={() => openAddForm(activeTab === 'people' ? 'user' : 'default')} />
-      <Tabs tabs={settingsTabs} activeTab={activeTab} onChange={(tab) => { setActiveTab(tab); setFormErrors({}) }} />
+      <div className={activeTab === 'integrations' ? 'mdm-page-header' : undefined}>
+        <PageHeader title={activeTab === 'integrations' ? 'MDM Settings' : 'Settings'} subtitle={activeTab === 'integrations' ? 'Manage connected device-management providers and their sync status.' : undefined} actionLabel={addLabel} actionDisabled={!canManage || (activeTab === 'tenants' && !canManageTenants)} actionTitle={!canManage || (activeTab === 'tenants' && !canManageTenants) ? 'Your role cannot do this' : undefined} onAction={() => openAddForm(activeTab === 'people' ? 'user' : 'default')} />
+      </div>
+      {activeTab !== 'integrations' && <Tabs tabs={visibleSettingsTabs} activeTab={activeTab} onChange={(tab) => {
+        if (tab === 'admin-access') {
+          navigate('/settings/admin-access')
+          return
+        }
+        const nextParams = new URLSearchParams(searchParams)
+        nextParams.set('tab', settingsQueryForTab(tab))
+        setSearchParams(nextParams)
+        setFormErrors({})
+      }} />}
       {!canManage && <p className="error-state" role="alert">Settings management permission is required for changes.</p>}
       <section className="settings-panel" data-revision={revision}>
-        <p className="scope-note">Active scope: {tenantId} / {workspaceId}</p>
+        {activeTab === 'integrations'
+          ? <div className="mdm-context-row"><p className="scope-note mdm-active-scope"><MapPin size={15} aria-hidden="true" />Active scope: {tenantId} / {workspaceId}</p><span className="mdm-integration-count">{mdmProviders.length} integrations</span></div>
+          : <p className="scope-note">Active scope: {tenantId} / {workspaceId}</p>}
         {tabsContent}
       </section>
 

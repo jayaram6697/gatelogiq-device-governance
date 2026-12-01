@@ -19,7 +19,7 @@ function alertCategory(type: AlertType) {
   return alertCategories.find((category) => category.types.includes(type))?.label ?? 'Security'
 }
 
-export function AlertsPage() {
+export function AlertsPage({ embedded = false }: { embedded?: boolean }) {
   const { tenantId, workspaceId } = useScope()
   const [workspaceFilter, setWorkspaceFilter] = useState(workspaceId)
   const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'acknowledged' | 'resolved'>('open')
@@ -58,7 +58,7 @@ export function AlertsPage() {
 
   return (
     <>
-      <PageHeader title="Alerts" />
+      {!embedded && <PageHeader title="Alerts" />}
       <section className="alert-view">
         <div className="audit-filters alert-filters">
           <label>Workspace<select value={workspaceFilter} onChange={(event) => setWorkspaceFilter(event.target.value)}>

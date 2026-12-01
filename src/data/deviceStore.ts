@@ -1,5 +1,6 @@
 import { adminUser, alerts, auditEvents, devices, remoteCommands } from './mockData'
 import type { AuditAction, AuditEvent, Device, RemoteCommand, User } from '../types'
+import { canManageDestructiveDeviceActions } from '../auth/permissions'
 
 const AUTH_AUDIT_STORAGE_KEY = 'gatelogiq.demo.audit-events'
 
@@ -52,6 +53,9 @@ export function requestRemoteCommand(
   confirmed: boolean,
 ) {
   if (!auditActor.role.permissions.includes('devices.manage')) {
+    throw new Error('Your role cannot do this')
+  }
+  if ((commandName === 'wipe' || commandName === 'retire') && !canManageDestructiveDeviceActions(auditActor)) {
     throw new Error('Your role cannot do this')
   }
   const confirmationRequired = commandName === 'wipe' || commandName === 'retire'

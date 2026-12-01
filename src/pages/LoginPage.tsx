@@ -3,15 +3,16 @@ import type { FormEvent } from 'react'
 import { Eye, EyeOff, ShieldCheck } from 'lucide-react'
 import { Navigate } from 'react-router-dom'
 import { useAuth } from '../auth/authContext'
-import { createDemoIdentity, demoAccounts } from '../data/demoAccounts'
+import { createDemoIdentity, demoAccounts, demoLoginAccounts } from '../data/demoAccounts'
 import { demoAuthEnabled } from '../auth/AuthProvider'
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export function LoginPage() {
   const { user, signIn } = useAuth()
-  const [email, setEmail] = useState('demo.admin@gatelogiq.com')
-  const [password, setPassword] = useState('Demo@12345')
+  const [email, setEmail] = useState(demoLoginAccounts[1].email)
+  const [password, setPassword] = useState(demoLoginAccounts[1].password)
+  const [selectedDemoAccount, setSelectedDemoAccount] = useState(demoLoginAccounts[1].email)
   const [showPassword, setShowPassword] = useState(false)
   const [emailError, setEmailError] = useState('')
   const [passwordError, setPasswordError] = useState('')
@@ -25,13 +26,10 @@ export function LoginPage() {
     setPasswordError('')
     setCredentialError('')
 
-    const normalizedEmail = email.trim().toLowerCase()
+    const identifier = email.trim().toLowerCase()
     let hasErrors = false
-    if (!normalizedEmail) {
-      setEmailError('Email is required.')
-      hasErrors = true
-    } else if (!emailPattern.test(normalizedEmail)) {
-      setEmailError('Enter a valid email address.')
+    if (!identifier) {
+      setEmailError('Email or username is required.')
       hasErrors = true
     }
     if (!password) {
@@ -46,9 +44,22 @@ export function LoginPage() {
     }
 
     const matchingDemoAccount = demoAccounts.find((account) =>
-      account.email === normalizedEmail && account.password === password,
+      account.email.toLowerCase() === identifier || account.username?.toLowerCase() === identifier,
     )
-    signIn(matchingDemoAccount ?? createDemoIdentity(normalizedEmail))
+    if (matchingDemoAccount) {
+      if (matchingDemoAccount.password !== password) {
+        setCredentialError('Email, username, or password is incorrect.')
+        return
+      }
+      signIn(matchingDemoAccount)
+      return
+    }
+
+    if (!emailPattern.test(identifier)) {
+      setEmailError('Enter a registered username or valid email address.')
+      return
+    }
+    signIn(createDemoIdentity(identifier))
   }
 
   return (
@@ -64,20 +75,39 @@ export function LoginPage() {
           <p>Sign in to view the device governance app.</p>
         </div>
         <form className="login-form" noValidate onSubmit={submit}>
+          {demoAuthEnabled && <div className="login-demo-account-selector" role="group" aria-label="Demo accounts">
+            <strong>Demo accounts</strong>
+            <div className="login-demo-account-buttons">
+              {demoLoginAccounts.map((account) => <button
+                key={account.email}
+                type="button"
+                aria-pressed={selectedDemoAccount === account.email}
+                onClick={() => {
+                  setEmail(account.email)
+                  setPassword(account.password)
+                  setSelectedDemoAccount(account.email)
+                  setEmailError('')
+                  setPasswordError('')
+                  setCredentialError('')
+                }}
+              >{account.label}</button>)}
+            </div>
+            <small>Select a role to fill the form, then click Sign in.</small>
+          </div>}
           <label>
-            <span>Email</span>
+            <span>Email or username</span>
             <input
-              type="email"
+              type="text"
               autoComplete="username"
-              placeholder="name@company.com"
+              placeholder="name@company.com or username"
               value={email}
-              onChange={(event) => { setEmail(event.target.value); setEmailError(''); setCredentialError('') }}
+              onChange={(event) => { setEmail(event.target.value); setSelectedDemoAccount(''); setEmailError(''); setCredentialError('') }}
               aria-invalid={Boolean(emailError)}
-              aria-describedby={emailError ? 'login-email-error' : undefined}
+              aria-describedby={emailError ? 'login-identifier-error' : undefined}
               required
             />
           </label>
-          {emailError && <p className="validation-message" id="login-email-error">{emailError}</p>}
+          {emailError && <p className="validation-message" id="login-identifier-error">{emailError}</p>}
 
           <label>
             <span>Password</span>
@@ -88,7 +118,7 @@ export function LoginPage() {
                 autoComplete="current-password"
                 placeholder="Enter your password"
                 value={password}
-                onChange={(event) => { setPassword(event.target.value); setPasswordError(''); setCredentialError('') }}
+                onChange={(event) => { setPassword(event.target.value); setSelectedDemoAccount(''); setPasswordError(''); setCredentialError('') }}
                 aria-invalid={Boolean(passwordError)}
                 aria-describedby={passwordError ? 'login-password-error' : undefined}
                 required
@@ -111,12 +141,7 @@ export function LoginPage() {
             Sign in
           </button>
         </form>
-        <small className="login-demo-note">Demo credentials are pre-filled. Click Sign in to continue.</small>
-        {demoAuthEnabled && <aside className="login-demo-credentials" aria-label="Demo credentials">
-          <strong>Manager demo credentials</strong>
-          <span><code>approver@acme.com</code> / <code>Approver@123</code></span>
-          <small>Other valid email and password sign-ins use read-only demo access.</small>
-        </aside>}
+        <small className="login-demo-note">Demo accounts use sample data. Other email and password sign-ins use read-only demo access.</small>
       </section>
     </main>
   )

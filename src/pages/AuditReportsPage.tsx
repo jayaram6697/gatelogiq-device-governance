@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { Activity, Archive, BarChart3, Cable, Clock3, ClipboardCheck, FileText, Fingerprint, Package, ShieldCheck, Terminal } from 'lucide-react'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
@@ -8,10 +8,12 @@ import { useAuth } from '../auth/authContext'
 import { applications, appUsage, devices, mdmProviders, remoteCommands, tenants, users, workspaces } from '../data/mockData'
 import { deviceAuditEvents, writeAuditEvent } from '../data/deviceStore'
 import type { AuditEvent, Device } from '../types'
+import { AlertsPage } from './AlertsPage'
 import { useScope } from './mdmUtils'
 
 const pageTabs = [
   { id: 'audit', label: 'Audit log' },
+  { id: 'alerts', label: 'Alerts' },
   { id: 'reports', label: 'Reports' },
 ]
 
@@ -236,7 +238,11 @@ function rowsForReport(reportId: string, scopedDevices: Device[]): ReportData {
 export function AuditReportsPage() {
   const { tenantId, workspaceId } = useScope()
   const { user } = useAuth()
-  const [activeTab, setActiveTab] = useState('audit')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const requestedTab = searchParams.get('tab')
+  const activeTab = pageTabs.find((tab) => tab.id === requestedTab)?.id ?? 'audit'
+  const showTabBar = false
+  const pageTitle = activeTab === 'audit' ? 'Audit Logs' : activeTab === 'alerts' ? 'Alerts' : 'Reports'
   const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [filters, setFilters] = useState<AuditFilters>({
@@ -424,13 +430,18 @@ export function AuditReportsPage() {
   return (
     <div className="audit-reports-page">
       <PageHeader
-        title="Audit & reports"
-        actionLabel={activeTab === 'audit' ? 'Export filtered' : undefined}
+        title={pageTitle}
+        actionLabel={activeTab === 'audit' && canExport ? 'Export filtered' : undefined}
         onAction={activeTab === 'audit' ? () => beginExport(null, 'CSV') : undefined}
       />
-      <Tabs tabs={pageTabs} activeTab={activeTab} onChange={setActiveTab} />
+      {showTabBar && <Tabs tabs={pageTabs} activeTab={activeTab} onChange={(tab) => {
+        const nextParams = new URLSearchParams(searchParams)
+        nextParams.set('tab', tab)
+        setSearchParams(nextParams)
+      }} />}
 
       {activeTab === 'audit' && <>
+        <p className="audit-explainer">Search recorded user, device and admin actions, then export matching logs for security reviews. This demo uses mock records; permanent, tamper-resistant storage is not connected.</p>
         <section className="audit-integrity-bar" aria-label="Audit integrity" data-revision={revision}>
           <div className="audit-integrity-metric">
             <span className="audit-metric-icon audit-metric-icon-events"><Activity size={18} aria-hidden="true" /><span>Audit events</span></span>
@@ -492,7 +503,7 @@ export function AuditReportsPage() {
             {filterError && <p className="validation-message" role="alert">{filterError}</p>}
             <div className="audit-filter-actions">
               <button type="button" className="secondary-button" onClick={applyFilters}>Apply filters</button>
-              <button type="button" className="secondary-button" onClick={() => beginExport(null, 'JSON')}>Export JSON</button>
+              {canExport && <button type="button" className="secondary-button" onClick={() => beginExport(null, 'JSON')}>Export JSON</button>}
               <span>{filteredEvents.length} event{filteredEvents.length === 1 ? '' : 's'}</span>
             </div>
             {exportedNote && <p className="watermark-note" role="status">{exportedNote}</p>}
@@ -560,7 +571,7 @@ export function AuditReportsPage() {
           <div className="standard-report-heading">
             <span className="standard-report-icon"><ReportIcon size={20} aria-hidden="true" /></span>
             <div><h2>{report.name}</h2><p>{report.description}</p></div>
-            <button type="button" className="secondary-button" onClick={() => beginExport(report, 'CSV')} disabled={!canExport} title={!canExport ? 'Report export permission is required' : undefined}>Export CSV</button>
+            {canExport && <button type="button" className="secondary-button" onClick={() => beginExport(report, 'CSV')}>Export CSV</button>}
           </div>
           <div className="standard-report-meta"><span>{report.rows.length} records in scope</span><span>CSV export</span></div>
           {report.rows.length ? <details className="standard-report-preview">
@@ -574,6 +585,8 @@ export function AuditReportsPage() {
         })}
         {exportedNote && <p className="watermark-note" role="status">{exportedNote}</p>}
       </section>}
+
+      {activeTab === 'alerts' && <AlertsPage embedded />}
 
       {selectedEvent && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setSelectedEvent(null)}>
         <div className="modal audit-detail-modal" role="dialog" aria-modal="true" aria-labelledby="audit-event-title">

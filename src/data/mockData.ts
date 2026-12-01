@@ -24,12 +24,12 @@ import type {
 } from '../types'
 
 export const tenants: Tenant[] = [
-  { id: 'tenant-acme', name: 'Acme Group', status: 'active', created_at: '2024-01-10T09:00:00Z', plan: 'Enterprise', device_limit: 1000, support_access: false },
-  { id: 'tenant-northstar', name: 'Northstar Ltd', status: 'active', created_at: '2024-03-18T09:00:00Z', plan: 'Business', device_limit: 250, support_access: false },
+  { id: 'tenant-acme', name: 'Acme Group', status: 'active', created_at: '2024-01-10T09:00:00Z', plan: 'Enterprise', device_limit: 1000, support_access: false, primary_admin_user_id: 'user-itadmin-demo' },
+  { id: 'tenant-northstar', name: 'Northstar Ltd', status: 'active', created_at: '2024-03-18T09:00:00Z', plan: 'Business', device_limit: 250, support_access: false, primary_admin_user_id: 'user-priya' },
 ]
 
 export const workspaces: Workspace[] = [
-  { id: 'ws-hq', tenantId: 'tenant-acme', tenant_id: 'tenant-acme', name: 'Head office', status: 'active', admin_user_ids: ['user-alex'], user_ids: ['user-alex'], application_ids: ['app-gatelogiq', 'app-teams'], policy_id: 'policy-access' },
+  { id: 'ws-hq', tenantId: 'tenant-acme', tenant_id: 'tenant-acme', name: 'Head office', status: 'active', admin_user_ids: ['user-alex', 'user-itadmin-demo'], user_ids: ['user-alex', 'user-itadmin-demo'], application_ids: ['app-gatelogiq', 'app-teams'], policy_id: 'policy-access' },
   { id: 'ws-ops', tenantId: 'tenant-acme', tenant_id: 'tenant-acme', name: 'Operations', status: 'active', admin_user_ids: ['user-sam'], user_ids: ['user-sam'], application_ids: ['app-gatelogiq'] },
   { id: 'ws-uk', tenantId: 'tenant-northstar', tenant_id: 'tenant-northstar', name: 'UK office', status: 'active', admin_user_ids: ['user-priya'], user_ids: ['user-priya'], application_ids: ['app-gatelogiq'] },
 ]
@@ -41,19 +41,31 @@ export const applications: Application[] = [
 ]
 
 export const roles: Role[] = [
-  { id: 'role-platform-admin', name: 'Platform Super Administrator', responsibilities: 'Manage SaaS tenants, plans, global configuration, provider catalogue and support access.', scope_description: 'Platform', permissions: ['settings.manage', 'tenants.manage', 'devices.read', 'devices.manage', 'policies.manage', 'audit.read', 'identifiers.reveal', 'reports.create'] },
-  { id: 'role-customer-admin', name: 'Customer IT Administrator', responsibilities: 'Review device requests, approve/reject, suspend/revoke, manage customer policies and integrations.', scope_description: 'Tenant / assigned workspaces', permissions: ['settings.manage', 'devices.read', 'devices.manage', 'policies.manage', 'audit.read', 'identifiers.reveal', 'reports.create'] },
-  { id: 'role-workspace-admin', name: 'Workspace Administrator', responsibilities: 'Manage workspace users, applications, devices and local policies within granted scope.', scope_description: 'Workspace', permissions: ['settings.manage', 'devices.read', 'devices.manage', 'policies.manage', 'audit.read'] },
+  { id: 'role-platform-admin', name: 'Platform Super Administrator', responsibilities: 'Creates the companies (tenants) on the platform and hands over control to that company\'s main admin.', scope_description: 'Platform', permissions: ['settings.manage', 'tenants.manage', 'devices.read', 'devices.manage', 'devices.destructive', 'policies.manage', 'audit.read', 'identifiers.reveal', 'reports.create'] },
+  { id: 'role-customer-admin', name: 'Customer IT Administrator', responsibilities: 'Runs that specific company, creates internal workspaces (teams), assigns view/edit permissions to their staff, and approves or blocks their employees\' devices.', scope_description: 'Own tenant / assigned workspaces', permissions: ['settings.manage', 'devices.read', 'devices.manage', 'devices.destructive', 'policies.manage', 'audit.read', 'identifiers.reveal', 'reports.create'] },
+  { id: 'role-workspace-admin', name: 'Workspace Administrator', responsibilities: 'Manage workspace users, applications, devices and local policies within granted scope.', scope_description: 'Workspace', permissions: ['settings.manage', 'devices.read', 'devices.manage', 'devices.destructive', 'policies.manage', 'audit.read'] },
   { id: 'role-security-auditor', name: 'Security Auditor', responsibilities: 'Read audit evidence, investigate incidents and export authorized records.', scope_description: 'Assigned tenant/workspaces', permissions: ['devices.read', 'audit.read', 'reports.create'] },
   { id: 'role-helpdesk', name: 'Helpdesk / Support', responsibilities: 'View device status, troubleshoot enrollment and initiate permitted workflows.', scope_description: 'Assigned scope; restricted commands', permissions: ['devices.read', 'enrollment.support', 'commands.restricted'] },
   { id: 'role-end-user', name: 'End User', responsibilities: 'Register device, complete enrollment, view own device status and use authorized PWA.', scope_description: 'Own identity/devices', permissions: ['enrollment.self', 'devices.self.read'] },
   { id: 'role-service-integration', name: 'Service Integration', responsibilities: 'Synchronize MDM data and receive provider events using service credentials.', scope_description: 'Specific integration', permissions: ['integrations.sync'] },
 ]
 
+export const customerDemoUser: User = {
+  id: 'user-itadmin-demo',
+  name: 'Acme Demo Admin',
+  email: 'itadmin@acme-demo.com',
+  role_id: roles[1].id,
+  role: roles[1],
+  tenant_id: 'tenant-acme',
+  workspace_id: 'ws-hq',
+  status: 'active',
+}
+
 export const users: User[] = [
   { id: 'user-alex', name: 'Alex Morgan', email: 'alex.morgan@example.com', role_id: 'role-customer-admin', role: roles[1], tenant_id: 'tenant-acme', workspace_id: 'ws-hq', status: 'active' },
   { id: 'user-sam', name: 'Sam Lee', email: 'sam.lee@example.com', role_id: 'role-workspace-admin', role: roles[2], tenant_id: 'tenant-acme', workspace_id: 'ws-ops', status: 'active' },
   { id: 'user-priya', name: 'Priya Shah', email: 'priya.shah@example.com', role_id: 'role-security-auditor', role: roles[3], tenant_id: 'tenant-northstar', workspace_id: 'ws-uk', status: 'active' },
+  customerDemoUser,
 ]
 
 export type AdminUser = (typeof users)[number]
@@ -123,6 +135,8 @@ export const devices: Device[] = Array.from({ length: 40 }, (_, index) => {
   const platform = platforms[index % platforms.length]
   const tenantId = index < 30 ? 'tenant-acme' : 'tenant-northstar'
   const workspaceId = index < 20 ? 'ws-hq' : index < 30 ? 'ws-ops' : 'ws-uk'
+  const workspaceUsers = users.filter((user) => user.tenant_id === tenantId && user.workspace_id === workspaceId)
+  const assignedUserId = index % 5 === 0 ? null : workspaceUsers[index % workspaceUsers.length]?.id ?? null
   const lifecycleState = lifecycleStates[index % lifecycleStates.length]
   const ownership = ownershipTypes[index % ownershipTypes.length]
   const approvalState: Device['approval_state'] = index % 9 === 0 ? 'pending' : index % 17 === 0 ? 'rejected' : 'approved'
@@ -180,8 +194,8 @@ export const devices: Device[] = Array.from({ length: 40 }, (_, index) => {
     os,
     enrollment_mode: platform === 'iOS' ? 'supervised' : platform === 'Android' && index % 2 === 0 ? 'work_profile' : 'fully_managed',
     ownership,
-    assigned_user: index % 5 === 0 ? null : users[index % users.length].id,
-    assigned_user_id: index % 5 === 0 ? null : users[index % users.length].id,
+    assigned_user: assignedUserId,
+    assigned_user_id: assignedUserId,
     lifecycle_state: lifecycleState,
     approval_state: approvalState,
     compliance_state: complianceState,

@@ -1,10 +1,11 @@
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Activity, LockKeyhole, ShieldCheck } from 'lucide-react'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { Tabs } from '../components/Tabs'
 import { useAuth } from '../auth/authContext'
-import { applications, users, workspaces } from '../data/mockData'
+import { applications, tenants, users, workspaces } from '../data/mockData'
 import {
   accessPolicyRecords,
   complianceRuleRecords,
@@ -24,14 +25,13 @@ const policyTabs = [
 ]
 
 const requiredAuthorizationChecks = [
-  'User is authenticated and not disabled or blocked',
+  'User is authenticated and active',
   'User belongs to the requested tenant and workspace',
-  'Application is active and enabled for the tenant and workspace',
-  'Device is registered and correlated to a valid device record',
-  'Device approval is Approved for the requested scope',
-  'Device compliance is Compliant and telemetry is fresh',
-  'Device credential/session grant is valid, unexpired and not revoked',
-  'Requested API/action scope is authorized for user, device and application',
+  'Device is registered and active',
+  'Device is approved by an IT administrator',
+  'Device is compliant and compliance data is current',
+  'Device credential or session is valid and active',
+  'PWA is enabled for this workspace and requested scope',
 ]
 
 const denyCodes = [
@@ -73,46 +73,65 @@ function evaluatePolicyTest(
   const rule = policy.tenant_id === device.tenant_id && policy.workspace_id === device.workspace_id
     ? policy
     : accessPolicyRecords.find((item) => item.tenant_id === device.tenant_id && item.workspace_id === device.workspace_id) ?? policy
-  const hasWorkspaceMembership = user.workspace_id === device.workspace_id || workspaces.some((workspace) =>
+  const activeTenant = tenants.some((tenant) => tenant.id === device.tenant_id && tenant.status === 'active')
+  const hasWorkspaceMembership = workspaces.some((workspace) =>
     workspace.id === device.workspace_id &&
-    workspace.tenant_id === user.tenant_id &&
-    workspace.user_ids?.includes(user.id),
+    workspace.tenant_id === device.tenant_id &&
+    workspace.status === 'active' &&
+    (user.workspace_id === workspace.id || workspace.user_ids?.includes(user.id)),
   )
   const providerSyncAge = device.last_used_mdm.observed_at
     ? (PAGE_REFERENCE_TIME - new Date(device.last_used_mdm.observed_at).getTime()) / 86_400_000
     : Number.POSITIVE_INFINITY
   const checkResults: TestCheck[] = [
-    { label: 'Authenticated user is active', passed: user.status === 'active', reasonCode: user.status === 'active' ? '' : user.status === 'disabled' ? 'USER_DISABLED' : 'USER_UNAUTHENTICATED' },
-    { label: 'Tenant/workspace membership is valid', passed: user.tenant_id === device.tenant_id && hasWorkspaceMembership, reasonCode: 'TENANT_WORKSPACE_MISMATCH' },
     {
-      label: 'Application is active and enabled for scope',
-      passed: rule.enabled && rule.tenant_id === device.tenant_id && rule.workspace_id === device.workspace_id &&
-        rule.enabled_application_ids.includes(application.id) && application.platforms.includes(device.OS.platform),
-      reasonCode: 'APPLICATION_DISABLED',
-    },
-    { label: 'Access policy permits requests', passed: rule.allowed, reasonCode: 'ACCESS_POLICY_DENY' },
-    { label: 'Device is registered and correlated', passed: Boolean(device.device_id && device.provider_device_id), reasonCode: 'DEVICE_UNREGISTERED' },
-    {
-      label: 'Device approval is approved for the requested scope',
-      passed: device.approval_state === 'approved',
-      reasonCode: device.approval_state === 'approved' ? '' : 'DEVICE_NOT_APPROVED',
+      label: requiredAuthorizationChecks[0],
+      passed: user.status === 'active',
+      reasonCode: user.status === 'active' ? '' : 'USER_DISABLED',
     },
     {
-      label: 'Approval policy includes device lifecycle and ownership',
-      passed: rule.target_device_states.includes(device.lifecycle_state) && rule.target_ownership.includes(device.ownership),
-      reasonCode: 'DEVICE_SCOPE_NOT_APPROVED',
+      label: requiredAuthorizationChecks[1],
+      passed: activeTenant && user.tenant_id === device.tenant_id && hasWorkspaceMembership,
+      reasonCode: 'TENANT_WORKSPACE_MISMATCH',
     },
-    { label: 'Device compliance is Compliant', passed: device.compliance_state === 'compliant', reasonCode: 'DEVICE_NONCOMPLIANT' },
     {
-      label: 'Compliance telemetry is fresh',
-      passed: device.last_used_mdm.freshness === 'fresh' && providerSyncAge <= trackingPolicy.stale_source_days,
-      reasonCode: 'COMPLIANCE_DATA_STALE',
+      label: requiredAuthorizationChecks[2],
+      passed: Boolean(device.provider_device_id) && device.lifecycle_state === 'active',
+      reasonCode: 'DEVICE_UNREGISTERED',
     },
-    { label: 'Device/session grant is valid, unexpired and not revoked', passed: validGrant, reasonCode: 'DEVICE_CREDENTIAL_INVALID' },
     {
-      label: 'Requested scope is authorized',
-      passed: user.role.permissions.includes(requestedScope) && rule.authorized_scopes.includes(requestedScope),
-      reasonCode: 'SCOPE_NOT_AUTHORIZED',
+      label: requiredAuthorizationChecks[3],
+      passed: device.approval_state === 'approved' &&
+        rule.target_device_states.includes(device.lifecycle_state) &&
+        rule.target_ownership.includes(device.ownership),
+      reasonCode: 'DEVICE_NOT_APPROVED',
+    },
+    {
+      label: requiredAuthorizationChecks[4],
+      passed: device.compliance_state === 'compliant' &&
+        device.last_used_mdm.freshness === 'fresh' &&
+        providerSyncAge <= trackingPolicy.stale_source_days,
+      reasonCode: device.compliance_state === 'compliant' ? 'COMPLIANCE_DATA_STALE' : 'DEVICE_NONCOMPLIANT',
+    },
+    {
+      label: requiredAuthorizationChecks[5],
+      passed: validGrant,
+      reasonCode: 'DEVICE_CREDENTIAL_INVALID',
+    },
+    {
+      label: requiredAuthorizationChecks[6],
+      passed: (application.status ?? 'active') === 'active' &&
+        application.workspace_ids?.includes(device.workspace_id) === true &&
+        application.platforms.includes(device.OS.platform) &&
+        (application.api_scopes ?? []).includes(requestedScope) &&
+        user.role.permissions.includes(requestedScope) &&
+        rule.tenant_id === device.tenant_id &&
+        rule.workspace_id === device.workspace_id &&
+        rule.enabled &&
+        rule.allowed &&
+        rule.enabled_application_ids.includes(application.id) &&
+        rule.authorized_scopes.includes(requestedScope),
+      reasonCode: application.status === 'inactive' ? 'APPLICATION_DISABLED' : 'SCOPE_NOT_AUTHORIZED',
     },
   ]
   return checkResults
@@ -121,7 +140,13 @@ function evaluatePolicyTest(
 export function PoliciesPage() {
   const { tenantId, workspaceId } = useScope()
   const { user } = useAuth()
-  const [activeTab, setActiveTab] = useState('compliance')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const requestedTab = searchParams.get('tab')?.toLowerCase()
+  const activeTab = requestedTab === 'pwa'
+    ? 'access'
+    : policyTabs.find((tab) => tab.id === requestedTab)?.id ?? 'compliance'
+  const showTabBar = false
+  const pageTitle = activeTab === 'compliance' ? 'Compliance Rules' : activeTab === 'access' ? 'PWAs' : 'Tracking'
   const [rules, setRules] = useState<ComplianceRule[]>(() => complianceRuleRecords.map((rule) => ({ ...rule })))
   const [ruleReason, setRuleReason] = useState('')
   const [ruleErrors, setRuleErrors] = useState<Record<string, string>>({})
@@ -165,6 +190,7 @@ export function PoliciesPage() {
   const tenantUsers = users.filter((user) => user.tenant_id === tenantId)
 
   const saveRules = () => {
+    if (!canManagePolicies) return
     const errors: Record<string, string> = {}
     rules.forEach((rule) => {
       if (!rule.name.trim()) errors[`${rule.id}-name`] = 'Enter a rule name.'
@@ -192,6 +218,7 @@ export function PoliciesPage() {
   }
 
   const saveAccessPolicy = () => {
+    if (!canManagePolicies) return
     const errors: string[] = []
     if (!accessPolicy.name.trim()) errors.push('Enter a policy name.')
     if (!accessPolicy.description.trim()) errors.push('Enter a policy description.')
@@ -241,6 +268,7 @@ export function PoliciesPage() {
   }
 
   const saveTrackingPolicy = () => {
+    if (!canManagePolicies) return
     const errors: Record<string, string> = {}
     if (!trackingPolicy.name.trim()) errors.name = 'Enter a policy name.'
     const numericFields: Array<[keyof TrackingPolicy, number]> = [
@@ -288,22 +316,35 @@ export function PoliciesPage() {
 
   return (
     <>
-      <PageHeader title="Policies" actionLabel={actionLabel} actionDisabled={!canManagePolicies} actionTitle={!canManagePolicies ? 'Your role cannot do this' : undefined} onAction={onAction} />
-      <Tabs tabs={policyTabs} activeTab={activeTab} onChange={(tab) => { setActiveTab(tab); setTestChecks(null) }} />
+      <PageHeader
+        title={pageTitle}
+        subtitle={activeTab === 'access' ? 'PWA access policy' : undefined}
+        actionLabel={actionLabel}
+        onAction={onAction}
+        actionDisabled={!canManagePolicies}
+        actionTitle={!canManagePolicies ? 'You do not have permission to change policies' : undefined}
+      />
+      {showTabBar && <Tabs tabs={policyTabs} activeTab={activeTab} onChange={(tab) => {
+        const nextParams = new URLSearchParams(searchParams)
+        nextParams.set('tab', tab === 'access' ? 'pwa' : tab)
+        setSearchParams(nextParams)
+        setTestChecks(null)
+      }} />}
       {!canManagePolicies && <p className="error-state" role="alert">You do not have permission to change policies.</p>}
 
       {activeTab === 'compliance' && <section className="policy-panel">
         <div className="operation-heading policy-section-heading">
           <span className="policy-heading-icon" aria-hidden="true"><ShieldCheck size={22} /></span>
-          <div className="policy-heading-copy"><h2>Compliance rules</h2><p>Set rule severity, evaluation freshness and clear remediation guidance.</p></div>
+          <div className="policy-heading-copy"><h2>Set rule severity and freshness</h2><p>Set rule severity, evaluation freshness and clear remediation guidance.</p></div>
           <div className="policy-heading-meta" aria-label="Compliance rule summary">
             <span>{rules.length} rules</span>
             <span>{rules.filter((rule) => rule.enabled).length} active</span>
             <span>{rules.filter((rule) => rule.required).length} required</span>
           </div>
         </div>
-        {rules.length ? <div className="compliance-rule-list">
-          {rules.map((rule) => <article className="compliance-rule-editor" data-severity={rule.severity} key={rule.id}>
+        <fieldset className="policy-edit-fieldset" aria-label="Compliance policy settings" disabled={!canManagePolicies}>
+          {rules.length ? <div className="compliance-rule-list">
+            {rules.map((rule) => <article className="compliance-rule-editor" data-severity={rule.severity} key={rule.id}>
             <div className="policy-rule-meta">
               <span className={`policy-severity-pill policy-severity-${rule.severity}`}>{rule.severity}</span>
               <span className="policy-platform-pill">{rule.platform === 'All' ? 'All platforms' : rule.platform}</span>
@@ -322,18 +363,20 @@ export function PoliciesPage() {
             {ruleErrors[`${rule.id}-remediation`] && <p className="validation-message">{ruleErrors[`${rule.id}-remediation`]}</p>}
             <div className="rule-state"><label className="check-field"><input type="checkbox" checked={rule.enabled} onChange={(event) => setRules((current) => current.map((item) => item.id === rule.id ? { ...item, enabled: event.target.checked } : item))} />Enabled</label>
               <label className="check-field"><input type="checkbox" checked={rule.required} onChange={(event) => setRules((current) => current.map((item) => item.id === rule.id ? { ...item, required: event.target.checked } : item))} />Required</label></div>
-          </article>)}
-        </div> : <EmptyState title="No compliance rules" description="Create a compliance rule to define device posture requirements." />}
-        <label className="reason-field">Reason for changes<textarea value={ruleReason} onChange={(event) => { setRuleReason(event.target.value); setRuleErrors((current) => ({ ...current, reason: '' })) }} /></label>
-        {ruleErrors.reason && <p className="validation-message">{ruleErrors.reason}</p>}
-        {ruleErrors.permission && <p className="validation-message">{ruleErrors.permission}</p>}
+            </article>)}
+          </div> : <EmptyState title="No compliance rules" description="Create a compliance rule to define device posture requirements." />}
+          <label className="reason-field">Reason for changes<textarea value={ruleReason} onChange={(event) => { setRuleReason(event.target.value); setRuleErrors((current) => ({ ...current, reason: '' })) }} /></label>
+          {ruleErrors.reason && <p className="validation-message">{ruleErrors.reason}</p>}
+          {ruleErrors.permission && <p className="validation-message">{ruleErrors.permission}</p>}
+        </fieldset>
       </section>}
 
       {activeTab === 'access' && <section className="policy-panel">
         <div className="operation-heading policy-section-heading">
           <span className="policy-heading-icon policy-heading-access" aria-hidden="true"><LockKeyhole size={22} /></span>
-          <div className="policy-heading-copy"><h2>PWA access policy</h2><p>Protected access is deny-by-default and must be checked server-side on each request.</p></div>
+          <div className="policy-heading-copy"><h2>Access conditions</h2><p>Block unknown or unsafe phones and laptops from company PWAs and APIs. For example, block devices missing a required screen lock or running outdated software. Allow access only when all seven checks below pass.</p><p>Employees keep using their company PWA; they do not need a separate GateLogiq app. When connected, the access service checks sign-in and device status in the background. This demo is not connected to a live company PWA.</p></div>
         </div>
+        <fieldset className="policy-edit-fieldset" aria-label="PWA access policy settings" disabled={!canManagePolicies}>
         <div className="policy-form-grid">
           <label>Policy name<input value={accessPolicy.name} onChange={(event) => setAccessPolicy((current) => ({ ...current, name: event.target.value }))} /></label>
           <label>Policy description<textarea value={accessPolicy.description} onChange={(event) => setAccessPolicy((current) => ({ ...current, description: event.target.value }))} /></label>
@@ -372,25 +415,26 @@ export function PoliciesPage() {
         </label>)}</div>
         {accessError && <p className="validation-message" role="alert">{accessError}</p>}
         <label className="reason-field">Reason for changes<textarea value={accessReason} onChange={(event) => setAccessReason(event.target.value)} /></label>
+        </fieldset>
 
         <div className="device-test-tool">
           <h3>Test a device</h3>
           <p>Simulate the complete authorization decision for the selected user, device, application and API scope.</p>
           <div className="analytics-filters">
-            <label>Device<select value={testDeviceId} onChange={(event) => setTestDeviceId(event.target.value)}>
+            <label>Device<select value={testDeviceId} onChange={(event) => setTestDeviceId(event.target.value)} disabled={!canManagePolicies}>
               <option value="">Select a device</option>{currentDevices.map((device) => <option key={device.device_id} value={device.device_id}>{device.name}</option>)}
             </select></label>
-            <label>User<select value={testUserId} onChange={(event) => setTestUserId(event.target.value)}>
+            <label>User<select value={testUserId} onChange={(event) => setTestUserId(event.target.value)} disabled={!canManagePolicies}>
               <option value="">Select a user</option>{tenantUsers.map((user) => <option key={user.id} value={user.id}>{user.name} · {user.status}</option>)}
             </select></label>
-            <label>Application<select value={testApplicationId} onChange={(event) => setTestApplicationId(event.target.value)}>
+            <label>Application<select value={testApplicationId} onChange={(event) => setTestApplicationId(event.target.value)} disabled={!canManagePolicies}>
               <option value="">Select an application</option>{applications.map((application) => <option key={application.id} value={application.id}>{application.name}</option>)}
             </select></label>
-            <label>Requested API scope<select value={testScope} onChange={(event) => setTestScope(event.target.value)}>
+            <label>Requested API scope<select value={testScope} onChange={(event) => setTestScope(event.target.value)} disabled={!canManagePolicies}>
               {['devices.read', 'devices.manage', 'policies.manage', 'audit.read'].map((scope) => <option key={scope} value={scope}>{scope}</option>)}
             </select></label>
           </div>
-          <label className="check-field"><input type="checkbox" checked={validGrant} onChange={(event) => setValidGrant(event.target.checked)} />Device credential/session grant is valid, unexpired and not revoked</label>
+          <label className="check-field"><input type="checkbox" checked={validGrant} onChange={(event) => setValidGrant(event.target.checked)} disabled={!canManagePolicies} />Device credential/session grant is valid, unexpired and not revoked</label>
           {testError && <p className="validation-message" role="alert">{testError}</p>}
           <button type="button" className={`secondary-button${testLoading ? ' button-loading' : ''}`} disabled={testLoading} aria-busy={testLoading} onClick={testDevice}>{testLoading && <span className="button-spinner" aria-hidden="true" />}<span>Test device</span></button>
           {testLoading && <p className="loading-state" role="status">Evaluating authorization checks…</p>}
@@ -406,8 +450,9 @@ export function PoliciesPage() {
       {activeTab === 'tracking' && <section className="policy-panel">
         <div className="operation-heading policy-section-heading">
           <span className="policy-heading-icon policy-heading-tracking" aria-hidden="true"><Activity size={22} /></span>
-          <div className="policy-heading-copy"><h2>Tracking policy</h2><p>Configure telemetry, activity classification, privacy, retention and tracking alert thresholds.</p></div>
+          <div className="policy-heading-copy"><h2>Configure tracking rules</h2><p>Configure telemetry, activity classification, privacy, retention and tracking alert thresholds.</p></div>
         </div>
+        <fieldset className="policy-edit-fieldset" aria-label="Tracking policy settings" disabled={!canManagePolicies}>
         <label>Policy name<input value={trackingPolicy.name} onChange={(event) => setTrackingPolicy((current) => ({ ...current, name: event.target.value }))} /></label>
         {trackingErrors.name && <p className="validation-message">{trackingErrors.name}</p>}
         <div className="policy-subsection"><h3>Telemetry</h3>
@@ -457,6 +502,7 @@ export function PoliciesPage() {
         <label className="reason-field">Reason for changes<textarea value={trackingReason} onChange={(event) => { setTrackingReason(event.target.value); setTrackingErrors((current) => ({ ...current, reason: '' })) }} /></label>
         {trackingErrors.reason && <p className="validation-message">{trackingErrors.reason}</p>}
         {trackingErrors.permission && <p className="validation-message">{trackingErrors.permission}</p>}
+        </fieldset>
         <div className="policy-scope-note">Active scope: {tenantId} / {workspaceId}</div>
       </section>}
     </>

@@ -1,14 +1,16 @@
 import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { Eye, EyeOff } from 'lucide-react'
+import { Check, Eye, EyeOff, LockKeyhole, Minus, X } from 'lucide-react'
 import { Tabs } from '../components/Tabs'
 import { EmptyState } from '../components/EmptyState'
 import { useAuth } from '../auth/authContext'
-import { activityEvents, appUsage, applications, complianceRules, remoteCommands, users, workspaces } from '../data/mockData'
+import { canManageDestructiveDeviceActions } from '../auth/permissions'
+import { activityEvents, appUsage, applications, complianceRules, remoteCommands, tenants, users, workspaces } from '../data/mockData'
 import { deviceAuditEvents, deviceRecords, requestRemoteCommand, writeDeviceAudit } from '../data/deviceStore'
-import type { Identifier, RemoteCommand } from '../types'
+import { accessPolicyRecords, trackingPolicyRecords } from '../data/policyStore'
+import type { AccessPolicy, Device, Identifier, RemoteCommand, Tenant, TrackingPolicy, User, Workspace } from '../types'
 import { DeviceBadges, Freshness, InfoValue, PlatformIcon, SectionCard, StateBadge } from './mdmShared'
-import { formatAdminTime, supportedCommandsForDevice, useScope } from './mdmUtils'
+import { formatAdminTime, PAGE_REFERENCE_TIME, supportedCommandsForDevice, useScope } from './mdmUtils'
 
 const tabs = [
   { id: 'overview', label: 'Overview' },
@@ -38,6 +40,121 @@ type DisplayIdentifier = Pick<Identifier, 'id' | 'value' | 'source' | 'first_see
   confidence?: string
 }
 
+type AccessCheckStatus = 'pass' | 'fail' | 'not-evaluated'
+
+type AccessDecisionCheck = {
+  label: string
+  status: AccessCheckStatus
+  reason: string
+  note?: string
+}
+
+function getDeviceAccessChecks(
+  device: Device,
+  assignedUser: User | undefined,
+  inventory: Device[],
+  tenants: Tenant[],
+  workspaces: Workspace[],
+  accessPolicies: AccessPolicy[],
+  trackingPolicies: TrackingPolicy[],
+  referenceTime: number,
+): AccessDecisionCheck[] {
+  const accessPolicy = accessPolicies.find((policy) =>
+    policy.tenant_id === device.tenant_id && policy.workspace_id === device.workspace_id,
+  ) ?? accessPolicies[0]
+  const trackingPolicy = trackingPolicies.find((policy) =>
+    policy.tenant_id === device.tenant_id && policy.workspace_id === device.workspace_id,
+  ) ?? trackingPolicies[0]
+  const activeTenant = tenants.some((tenant) => tenant.id === device.tenant_id && tenant.status === 'active')
+  const hasWorkspaceMembership = assignedUser && workspaces.some((workspace) =>
+    workspace.id === device.workspace_id &&
+    workspace.tenant_id === device.tenant_id &&
+    workspace.status === 'active' &&
+    (assignedUser.workspace_id === workspace.id || workspace.user_ids?.includes(assignedUser.id)),
+  )
+  const providerSyncAge = device.last_used_mdm.observed_at
+    ? (referenceTime - new Date(device.last_used_mdm.observed_at).getTime()) / 86_400_000
+    : Number.POSITIVE_INFINITY
+  const isRegistered = inventory.some((item) =>
+    item.device_id === device.device_id && item.tenant_id === device.tenant_id,
+  ) && Boolean(device.provider_device_id) && device.lifecycle_state === 'active'
+
+  const companyWorkspaceStatus: AccessCheckStatus = !assignedUser
+    ? 'not-evaluated'
+    : activeTenant && assignedUser.tenant_id === device.tenant_id && hasWorkspaceMembership ? 'pass' : 'fail'
+  const approvalStatus: AccessCheckStatus = device.approval_state !== 'approved'
+    ? 'fail'
+    : !accessPolicy ? 'not-evaluated'
+      : accessPolicy.target_device_states.includes(device.lifecycle_state) &&
+        accessPolicy.target_ownership.includes(device.ownership) ? 'pass' : 'fail'
+  const complianceStatus: AccessCheckStatus = device.compliance_state !== 'compliant'
+    ? 'fail'
+    : !trackingPolicy ? 'not-evaluated'
+      : device.last_used_mdm.freshness === 'fresh' &&
+        providerSyncAge <= trackingPolicy.stale_source_days ? 'pass' : 'fail'
+
+  const approvalReason = device.approval_state !== 'approved'
+    ? `Device is ${device.approval_state} approval.`
+    : !accessPolicy
+      ? 'No access policy is available for this device scope.'
+      : !accessPolicy.target_device_states.includes(device.lifecycle_state)
+        ? `Device lifecycle is ${device.lifecycle_state}, which is not allowed by the policy.`
+        : !accessPolicy.target_ownership.includes(device.ownership)
+          ? `Device ownership is ${device.ownership}, which is not allowed by the policy.`
+          : 'Approval is Approved and device state and ownership are allowed.'
+  const complianceReason = device.compliance_state !== 'compliant'
+    ? 'Compliance check failed.'
+    : !trackingPolicy
+      ? 'No tracking policy is available to check compliance freshness.'
+      : complianceStatus === 'pass'
+        ? 'Compliance is current and compliant.'
+        : 'Compliance data is stale or unavailable.'
+
+  return [
+    {
+      label: 'Valid user login',
+      status: 'not-evaluated',
+      reason: 'Identity authentication is not stored in this demo.',
+    },
+    {
+      label: 'Correct company/workspace',
+      status: companyWorkspaceStatus,
+      reason: !assignedUser
+        ? 'No assigned user is available to compare company and workspace.'
+        : companyWorkspaceStatus === 'pass'
+          ? 'Assigned user belongs to this company and workspace.'
+          : 'Assigned user does not match the device company or workspace.',
+    },
+    {
+      label: 'Device registered',
+      status: isRegistered ? 'pass' : 'fail',
+      reason: isRegistered
+        ? 'Device is registered and active in inventory.'
+        : 'Device is not registered and active in inventory.',
+    },
+    {
+      label: 'Approved by IT admin',
+      status: approvalStatus,
+      reason: approvalReason,
+    },
+    {
+      label: 'Meets security rules',
+      status: complianceStatus,
+      reason: complianceReason,
+    },
+    {
+      label: 'Valid active session',
+      status: 'not-evaluated',
+      reason: 'Session and credential validity are not stored in this demo.',
+    },
+    {
+      label: 'Allowed for this PWA',
+      status: 'not-evaluated',
+      reason: 'No selected PWA or active grant is available in this demo.',
+    },
+  ]
+}
+
 export function DeviceDetailsPage() {
   const { id } = useParams()
   const { tenantId, workspaceId } = useScope()
@@ -51,6 +168,7 @@ export function DeviceDetailsPage() {
   const [auditExportReason, setAuditExportReason] = useState('')
   const [, setRevision] = useState(0)
   const [showCommandForm, setShowCommandForm] = useState(false)
+  const [commandAccessDialogOpen, setCommandAccessDialogOpen] = useState(false)
   const [commandType, setCommandType] = useState<RemoteCommand['command']>('sync')
   const [commandReason, setCommandReason] = useState('')
   const [commandConfirmed, setCommandConfirmed] = useState(false)
@@ -85,10 +203,20 @@ export function DeviceDetailsPage() {
   const deviceUsage = appUsage.filter((usage) => usage.device_id === device?.device_id)
   const deviceCommands = remoteCommands.filter((command) => command.device_id === device?.device_id)
   const deviceAudit = deviceAuditEvents.filter((event) => event.target_id === device?.device_id)
-  const supportedCommands = supportedCommandsForDevice(device)
   const canRevealIdentifiers = user?.role.permissions.includes('identifiers.reveal') ?? false
   const canReadAudit = user?.role.permissions.includes('audit.read') ?? false
   const canIssueCommands = user?.role.permissions.includes('devices.manage') ?? false
+  const canManageDestructiveActions = canManageDestructiveDeviceActions(user)
+  const supportedCommands = supportedCommandsForDevice(device).filter((command) =>
+    canManageDestructiveActions || (command !== 'wipe' && command !== 'retire'),
+  )
+  const openCommandForm = () => {
+    if (!canIssueCommands) {
+      setCommandAccessDialogOpen(true)
+      return
+    }
+    setShowCommandForm(true)
+  }
 
   const mask = (value: string) => value
     ? value.length < 7 ? '••••' : `${value.slice(0, 3)}••••${value.slice(-3)}`
@@ -115,6 +243,10 @@ export function DeviceDetailsPage() {
   }
   const submitCommand = () => {
     if (!canIssueCommands) {
+      setCommandError('Your role cannot do this')
+      return
+    }
+    if ((commandType === 'wipe' || commandType === 'retire') && !canManageDestructiveActions) {
       setCommandError('Your role cannot do this')
       return
     }
@@ -168,6 +300,7 @@ export function DeviceDetailsPage() {
   if (!device) return <div className="content-card"><EmptyState title="Device not found" description="This device is unavailable in the active tenant scope." /></div>
 
   const workspace = workspaces.find((item) => item.id === device.workspace_id)
+  const assignedUser = users.find((item) => item.id === device.assigned_user_id)
   const identifiers: DisplayIdentifier[] = [
     ...(device.provider_device_id ? [{
       id: `${device.device_id}-provider-id`,
@@ -181,6 +314,18 @@ export function DeviceDetailsPage() {
     ...device.identifiers,
   ]
   const deviceComplianceRules = complianceRules.filter((rule) => rule.platform === 'All' || rule.platform === device.OS.platform)
+  const accessChecks = getDeviceAccessChecks(
+    device,
+    assignedUser,
+    deviceRecords,
+    tenants,
+    workspaces,
+    accessPolicyRecords,
+    trackingPolicyRecords,
+    PAGE_REFERENCE_TIME,
+  )
+  const firstFailedAccessCheck = accessChecks.find((check) => check.status === 'fail')
+  const accessAllowed = accessChecks.every((check) => check.status === 'pass')
 
   return (
     <>
@@ -196,27 +341,60 @@ export function DeviceDetailsPage() {
         </div>
         <div className="device-header-actions">
           <Link className="secondary-button" to={`/devices?workspaceId=${encodeURIComponent(device.workspace_id)}`}>All devices</Link>
-          {supportedCommands.length > 0 && <button className="primary-button" type="button" disabled={!canIssueCommands} title={!canIssueCommands ? 'Your role cannot do this' : undefined} onClick={() => setShowCommandForm(true)}>Run command</button>}
+          {supportedCommands.length > 0 && <button className={`primary-button${canIssueCommands ? '' : ' device-action-locked'}`} type="button" title={canIssueCommands ? 'Run a remote command' : 'Your role cannot do this'} onClick={openCommandForm}>
+            Run command{!canIssueCommands && <LockKeyhole className="device-action-lock" aria-hidden="true" />}
+          </button>}
         </div>
       </header>
       <div className="device-detail-tabs"><Tabs tabs={tabs} activeTab={activeTab} onChange={setActiveTab} /></div>
 
       <SectionCard title={tabs.find((tab) => tab.id === activeTab)?.label ?? 'Overview'} className="tab-content">
-        {activeTab === 'overview' && <div className="info-grid">
-          <InfoValue label="Device UUID">{device.device_id}</InfoValue>
-          <InfoValue label="Device name">{device.name}</InfoValue>
-          <InfoValue label="Manufacturer / model">Not reported</InfoValue>
-          <InfoValue label="Operating system">{device.OS.name} {device.OS.version} (build {device.OS.build})</InfoValue>
-          <InfoValue label="Tenant">{device.tenant_id}</InfoValue>
-          <InfoValue label="Workspace">{workspace?.name}</InfoValue>
-          <InfoValue label="Ownership">{device.ownership}</InfoValue>
-          <InfoValue label="Assigned user">{users.find((user) => user.id === device.assigned_user_id)?.name ?? 'Unassigned'}</InfoValue>
-          <InfoValue label="Lifecycle">{device.lifecycle_state}</InfoValue>
-          <InfoValue label="Approval">{device.approval_state}</InfoValue>
-          <InfoValue label="Compliance">{device.compliance_state}</InfoValue>
-          <InfoValue label="Created">{formatAdminTime(device.created_at)}</InfoValue>
-          <InfoValue label="Updated">{formatAdminTime(device.updated_at)}</InfoValue>
-        </div>}
+        {activeTab === 'overview' && <>
+          <div className="info-grid">
+            <InfoValue label="Device UUID">{device.device_id}</InfoValue>
+            <InfoValue label="Device name">{device.name}</InfoValue>
+            <InfoValue label="Manufacturer / model">Not reported</InfoValue>
+            <InfoValue label="Operating system">{device.OS.name} {device.OS.version} (build {device.OS.build})</InfoValue>
+            <InfoValue label="Tenant">{device.tenant_id}</InfoValue>
+            <InfoValue label="Workspace">{workspace?.name}</InfoValue>
+            <InfoValue label="Ownership">{device.ownership}</InfoValue>
+            <InfoValue label="Assigned user">{users.find((user) => user.id === device.assigned_user_id)?.name ?? 'Unassigned'}</InfoValue>
+            <InfoValue label="Lifecycle">{device.lifecycle_state}</InfoValue>
+            <InfoValue label="Approval">{device.approval_state}</InfoValue>
+            <InfoValue label="Compliance">{device.compliance_state}</InfoValue>
+            <InfoValue label="Created">{formatAdminTime(device.created_at)}</InfoValue>
+            <InfoValue label="Updated">{formatAdminTime(device.updated_at)}</InfoValue>
+          </div>
+          <div className="device-identity-note">
+            <strong>Permanent device ID</strong>
+            <p>This ID stays with the device if its IP address changes, it is assigned to another employee, or it uses different apps. Its history stays with the same device record.</p>
+          </div>
+          <section className="access-decision-card" aria-labelledby="access-decision-title">
+            <div className="access-decision-heading">
+              <h3 id="access-decision-title">Access decision</h3>
+              <p>Access is denied by default. It is allowed only when all 7 checks pass.</p>
+            </div>
+            <ol className="access-decision-checks">
+              {accessChecks.map((check) => (
+                <li className={`access-decision-check access-decision-check-${check.status}`} key={check.label}>
+                  <span className="access-decision-icon" aria-hidden="true">
+                    {check.status === 'pass' ? <Check size={14} /> : check.status === 'fail' ? <X size={14} /> : <Minus size={14} />}
+                  </span>
+                  <div className="access-decision-copy">
+                    <strong>{check.label}</strong>
+                    <p>{check.reason}</p>
+                    {check.note && <small>{check.note}</small>}
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <p className="access-decision-footnote">Demo data. Live enforcement needs the API and identity provider.</p>
+            <div className={`access-decision-result ${accessAllowed ? 'access-decision-result-allowed' : 'access-decision-result-denied'}`} role="status">
+              <strong>{accessAllowed ? 'ACCESS ALLOWED' : 'ACCESS DENIED'}</strong>
+              {!accessAllowed && <span>{firstFailedAccessCheck ? `Blocked by: ${firstFailedAccessCheck.label}` : 'Denied by default: session and PWA grant are not evaluated in this demo.'}</span>}
+            </div>
+          </section>
+        </>}
 
         {activeTab === 'identifiers' && <div>
           <div className="section-action">
@@ -294,7 +472,7 @@ export function DeviceDetailsPage() {
           {device.compliance_state === 'compliant' && <p className="muted-copy">No remediation guidance is indicated by the available provider data.</p>}
         </div>}
 
-        {activeTab === 'commands' && <div>
+        {activeTab === 'commands' && <div className="commands-tab-content">
           {supportedCommands.length === 0 && <p className="notice-copy">Remote commands are unavailable for this provider or enrollment mode.</p>}
           {deviceCommands.length ? <div className="data-list">
             {deviceCommands.map((command) => (
@@ -307,7 +485,7 @@ export function DeviceDetailsPage() {
               </article>
             ))}
           </div> : <EmptyState title="No commands" description="Supported command requests and provider execution status will appear here." />}
-          {supportedCommands.length > 0 && <p className="muted-copy">Supported now: {supportedCommands.join(', ')}.</p>}
+          {supportedCommands.length > 0 && <p className="commands-supported-copy">Supported now: {supportedCommands.join(', ')}.</p>}
         </div>}
 
         {activeTab === 'audit' && (canReadAudit ? <>
@@ -335,6 +513,44 @@ export function DeviceDetailsPage() {
           <p>Exporting audit evidence will be recorded in the audit log.</p>
           <label><span>Reason</span><textarea value={auditExportReason} onChange={(event) => setAuditExportReason(event.target.value)} required /></label>
           <div className="modal-actions"><button type="button" onClick={() => setShowAuditExport(false)}>Cancel</button><button className="primary-button" type="button" disabled={!auditExportReason.trim()} onClick={exportAudit}>Export</button></div>
+        </div>
+      </div>}
+
+      {commandAccessDialogOpen && <div
+        className="modal-backdrop device-feedback-modal-backdrop"
+        role="presentation"
+        onMouseDown={(event) => event.target === event.currentTarget && setCommandAccessDialogOpen(false)}
+      >
+        <div
+          className="modal device-feedback-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="command-access-title"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              event.stopPropagation()
+              setCommandAccessDialogOpen(false)
+            } else if (event.key === 'Tab') {
+              const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+              const first = buttons[0]
+              const last = buttons[buttons.length - 1]
+              if (!first || !last) return
+              if (first === last) {
+                event.preventDefault()
+              } else if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault()
+                last.focus()
+              } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault()
+                first.focus()
+              }
+            }
+          }}
+        >
+          <h2 id="command-access-title">Action not allowed</h2>
+          <p>Your role ({user?.role.name ?? 'Unknown role'}) cannot send commands to devices. Please contact your administrator.</p>
+          <div className="modal-actions"><button type="button" autoFocus onClick={() => setCommandAccessDialogOpen(false)}>OK</button></div>
         </div>
       </div>}
 

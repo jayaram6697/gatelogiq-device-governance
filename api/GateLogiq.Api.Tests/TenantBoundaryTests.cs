@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using GateLogiq.Api.Data;
 using GateLogiq.Api.Domain;
 using GateLogiq.Api.Security;
@@ -102,6 +105,7 @@ public sealed class TenantBoundaryTests
         database.Tenants.Add(new Tenant { Id = tenantId, Name = "Tenant" });
         database.Workspaces.Add(new Workspace { Id = workspaceId, TenantId = tenantId, Name = "Workspace" });
         database.Devices.Add(device);
+        database.WorkspaceMemberships.Add(CreateMembership(tenantId, workspaceId));
         await database.SaveChangesAsync();
 
         var controller = new AccessDecisionsController(
@@ -119,6 +123,123 @@ public sealed class TenantBoundaryTests
         Assert.Equal("access.deny", (await database.AuditEvents.SingleAsync()).Action);
     }
 
+    [Fact]
+    public async Task AccessDecisionDeniesAnInactiveWorkspaceMembership()
+    {
+        var tenantId = Guid.NewGuid();
+        var workspaceId = Guid.NewGuid();
+        var requestScope = new TestRequestScope(tenantId, [workspaceId]);
+        var device = CreateDevice(tenantId, workspaceId);
+        var membership = CreateMembership(tenantId, workspaceId);
+        membership.IsActive = false;
+        await using var database = new GovernanceDbContext(CreateOptions(), requestScope);
+        database.Tenants.Add(new Tenant { Id = tenantId, Name = "Tenant" });
+        database.Workspaces.Add(new Workspace { Id = workspaceId, TenantId = tenantId, Name = "Workspace" });
+        database.Devices.Add(device);
+        database.WorkspaceMemberships.Add(membership);
+        await database.SaveChangesAsync();
+
+        var controller = new AccessDecisionsController(
+            database, requestScope, new AuditWriter(database, requestScope));
+        var result = await controller.Decide(
+            new AccessDecisionRequest(device.Id, Guid.NewGuid(), "devices.read"),
+            null,
+            CancellationToken.None);
+
+        var response = Assert.IsType<AccessDecisionResponse>(
+            Assert.IsType<OkObjectResult>(result.Result).Value);
+        Assert.False(response.Allowed);
+        Assert.Equal("USER_DISABLED", response.ReasonCode);
+    }
+
+    [Fact]
+    public async Task AccessDecisionAllowsOnlyWhenAllSevenChecksPass()
+    {
+        var tenantId = Guid.NewGuid();
+        var workspaceId = Guid.NewGuid();
+        var device = CreateDevice(tenantId, workspaceId);
+        device.ApprovalState = DeviceApprovalState.Approved;
+        device.LifecycleState = DeviceLifecycleState.Active;
+        device.ComplianceState = DeviceComplianceState.Compliant;
+        device.LastMdmSyncAt = DateTimeOffset.UtcNow;
+        var application = CreateApplication(tenantId, workspaceId, ["devices.read"]);
+        const string grantToken = "valid-device-grant";
+        var requestScope = new TestRequestScope(tenantId, [workspaceId]);
+        await using var database = new GovernanceDbContext(CreateOptions(), requestScope);
+        database.Tenants.Add(new Tenant { Id = tenantId, Name = "Tenant" });
+        database.Workspaces.Add(new Workspace { Id = workspaceId, TenantId = tenantId, Name = "Workspace" });
+        database.Devices.Add(device);
+        database.WorkspaceMemberships.Add(CreateMembership(tenantId, workspaceId));
+        database.AccessPolicies.Add(new AccessPolicy
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            WorkspaceId = workspaceId,
+            Enabled = true,
+            DenyByDefault = true,
+            MaxComplianceAgeHours = 24,
+        });
+        database.Applications.Add(application);
+        database.DeviceAccessGrants.Add(CreateGrant(tenantId, workspaceId, device.Id, application.Id, grantToken));
+        await database.SaveChangesAsync();
+
+        var controller = new AccessDecisionsController(
+            database, requestScope, new AuditWriter(database, requestScope));
+        var result = await controller.Decide(
+            new AccessDecisionRequest(device.Id, application.Id, "devices.read"),
+            grantToken,
+            CancellationToken.None);
+
+        var response = Assert.IsType<AccessDecisionResponse>(
+            Assert.IsType<OkObjectResult>(result.Result).Value);
+        Assert.True(response.Allowed);
+        Assert.Equal("ALLOW", response.ReasonCode);
+    }
+
+    [Fact]
+    public async Task AccessDecisionDeniesScopesNotRegisteredForThePwa()
+    {
+        var tenantId = Guid.NewGuid();
+        var workspaceId = Guid.NewGuid();
+        var device = CreateDevice(tenantId, workspaceId);
+        device.ApprovalState = DeviceApprovalState.Approved;
+        device.LifecycleState = DeviceLifecycleState.Active;
+        device.ComplianceState = DeviceComplianceState.Compliant;
+        device.LastMdmSyncAt = DateTimeOffset.UtcNow;
+        var application = CreateApplication(tenantId, workspaceId, ["profile.read"]);
+        const string grantToken = "valid-device-grant";
+        var requestScope = new TestRequestScope(tenantId, [workspaceId]);
+        await using var database = new GovernanceDbContext(CreateOptions(), requestScope);
+        database.Tenants.Add(new Tenant { Id = tenantId, Name = "Tenant" });
+        database.Workspaces.Add(new Workspace { Id = workspaceId, TenantId = tenantId, Name = "Workspace" });
+        database.Devices.Add(device);
+        database.WorkspaceMemberships.Add(CreateMembership(tenantId, workspaceId));
+        database.AccessPolicies.Add(new AccessPolicy
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            WorkspaceId = workspaceId,
+            Enabled = true,
+            DenyByDefault = true,
+            MaxComplianceAgeHours = 24,
+        });
+        database.Applications.Add(application);
+        database.DeviceAccessGrants.Add(CreateGrant(tenantId, workspaceId, device.Id, application.Id, grantToken));
+        await database.SaveChangesAsync();
+
+        var controller = new AccessDecisionsController(
+            database, requestScope, new AuditWriter(database, requestScope));
+        var result = await controller.Decide(
+            new AccessDecisionRequest(device.Id, application.Id, "devices.read"),
+            grantToken,
+            CancellationToken.None);
+
+        var response = Assert.IsType<AccessDecisionResponse>(
+            Assert.IsType<OkObjectResult>(result.Result).Value);
+        Assert.False(response.Allowed);
+        Assert.Equal("SCOPE_NOT_AUTHORIZED", response.ReasonCode);
+    }
+
     private static DbContextOptions<GovernanceDbContext> CreateOptions() =>
         new DbContextOptionsBuilder<GovernanceDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -134,6 +255,49 @@ public sealed class TenantBoundaryTests
         Name = "Test device",
         Platform = "Windows",
     };
+
+    private static WorkspaceMembership CreateMembership(Guid tenantId, Guid workspaceId) => new()
+    {
+        Id = Guid.NewGuid(),
+        TenantId = tenantId,
+        WorkspaceId = workspaceId,
+        UserSubject = "test-actor",
+        RoleName = "PWA User",
+        PermissionsJson = JsonSerializer.Serialize(new[] { "devices.read" }),
+    };
+
+    private static ApplicationRegistration CreateApplication(Guid tenantId, Guid workspaceId, string[] scopes) => new()
+    {
+        Id = Guid.NewGuid(),
+        TenantId = tenantId,
+        WorkspaceId = workspaceId,
+        Name = "Test PWA",
+        Origin = "https://pwa.example",
+        ClientId = "test-pwa",
+        ScopesJson = JsonSerializer.Serialize(scopes),
+    };
+
+    private static DeviceAccessGrant CreateGrant(
+        Guid tenantId,
+        Guid workspaceId,
+        Guid deviceId,
+        Guid applicationId,
+        string token)
+    {
+        var tokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+        return new DeviceAccessGrant
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            WorkspaceId = workspaceId,
+            DeviceId = deviceId,
+            ApplicationId = applicationId,
+            Subject = "test-actor",
+            TokenHash = tokenHash,
+            ScopesJson = JsonSerializer.Serialize(new[] { "devices.read" }),
+            ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5),
+        };
+    }
 
     private sealed class TestRequestScope(Guid? tenantId, IReadOnlyCollection<Guid> workspaceIds)
         : IRequestScope

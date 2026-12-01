@@ -3,6 +3,7 @@ import { EmptyState } from '../components/EmptyState'
 import { Tabs } from '../components/Tabs'
 import { StatusBadge } from '../components/StatusBadge'
 import { useAuth } from '../auth/authContext'
+import { canManageDestructiveDeviceActions } from '../auth/permissions'
 import { acknowledgeMockAlert, deviceRecords, requestRemoteCommand, writeAuditEvent } from '../data/deviceStore'
 import { activityEvents, alerts, appUsage, applications, remoteCommands, users, workspaces } from '../data/mockData'
 import type { ActivityClass, RemoteCommand } from '../types'
@@ -285,6 +286,7 @@ export function RemoteCommandsTab({ requestOpen, onCloseRequest }: { requestOpen
   const { tenantId, workspaceId } = useScope()
   const { user } = useAuth()
   const canIssueCommands = user?.role.permissions.includes('devices.manage') ?? false
+  const canManageDestructiveActions = canManageDestructiveDeviceActions(user)
   const [deviceId, setDeviceId] = useState('')
   const [commandName, setCommandName] = useState<RemoteCommand['command'] | ''>('')
   const [reason, setReason] = useState('')
@@ -293,7 +295,9 @@ export function RemoteCommandsTab({ requestOpen, onCloseRequest }: { requestOpen
   const [validationMessage, setValidationMessage] = useState('')
   const scoped = scopedDevices(deviceRecords, tenantId, workspaceId)
   const selectedDevice = scoped.find((device) => device.device_id === deviceId)
-  const supported = supportedCommandsForDevice(selectedDevice)
+  const supported = supportedCommandsForDevice(selectedDevice).filter((command) =>
+    canManageDestructiveActions || (command !== 'wipe' && command !== 'retire'),
+  )
   const submit = () => {
     if (!canIssueCommands) {
       setValidationMessage('Your role cannot do this')
@@ -309,6 +313,10 @@ export function RemoteCommandsTab({ requestOpen, onCloseRequest }: { requestOpen
     }
     if (!reason.trim()) {
       setValidationMessage('Enter a reason for this command.')
+      return
+    }
+    if ((commandName === 'wipe' || commandName === 'retire') && !canManageDestructiveActions) {
+      setValidationMessage('Your role cannot do this')
       return
     }
     if ((commandName === 'wipe' || commandName === 'retire') && !confirmed) {

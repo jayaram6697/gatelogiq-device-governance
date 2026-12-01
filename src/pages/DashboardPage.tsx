@@ -173,6 +173,7 @@ export function DashboardPage() {
         <div>
           <h1>What needs your attention today?</h1>
           <p>{tenantName} / {workspaceName}</p>
+          <p className="dashboard-purpose">See when devices were last used, review their timelines, find the most-used apps, and spot devices that have been inactive for a long time.</p>
         </div>
       </header>
 
@@ -236,7 +237,7 @@ export function DashboardPage() {
           <div className="dashboard-column">
             <DashboardCard
               title="Latest alerts"
-              action={<Link className="dashboard-text-link" to="/alerts">See all alerts</Link>}
+              action={<Link className="dashboard-text-link" to="/audit?tab=alerts">See all alerts</Link>}
             >
               {latestAlerts.length === 0 ? <p className="dashboard-empty-copy">No recent alerts.</p> : (
                 <ul className="dashboard-alert-list">
@@ -244,7 +245,7 @@ export function DashboardPage() {
                     <li key={alert.id}>
                       <span className={`severity-dot severity-${alert.severity}`} aria-hidden="true" />
                       <span className={`dashboard-alert-severity dashboard-alert-${alert.severity}`}>{alert.severity}</span>
-                      <Link to={alert.device_id ? `/devices/${alert.device_id}` : '/alerts'}>{alert.title}</Link>
+                      <Link to={alert.device_id ? `/devices/${alert.device_id}` : '/audit?tab=alerts'}>{alert.title}</Link>
                       <time dateTime={alert.created_at} title={formatAdminTime(alert.created_at)}>{timeAgo(alert.created_at)}</time>
                     </li>
                   ))}

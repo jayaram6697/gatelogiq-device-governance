@@ -7,9 +7,9 @@ html {
 }
 
 :root {
-  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color: var(--text);
-  background: var(--primary-light);
+  font-family: var(--font-family-base);
+  color: var(--ink);
+  background: var(--page);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -20,12 +20,13 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  font-size: 1rem;
+  font-size: var(--type-body);
 }
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
 }
 

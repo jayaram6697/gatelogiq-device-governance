@@ -8,6 +8,7 @@ export type Tenant = {
   plan?: string
   device_limit?: number
   support_access?: boolean
+  primary_admin_user_id?: string
 }
 
 export type Workspace = {
@@ -44,12 +45,19 @@ export type Role = {
   permissions: string[]
   responsibilities?: string
   scope_description?: string
+  tenant_id?: string
 }
+
+export type AdminAccessLevel = 'view' | 'edit' | 'full'
 
 export type User = {
   id: string
   name: string
   email: string
+  username?: string
+  mobile?: string
+  company_type?: string
+  admin_access_level?: AdminAccessLevel
   role_id: string
   role: Role
   tenant_id: string

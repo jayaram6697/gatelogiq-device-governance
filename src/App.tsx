@@ -10,9 +10,9 @@ import { DeviceDetailsPage } from './pages/DeviceDetailsPage'
 import { ApprovalsPage } from './pages/ApprovalsPage'
 import { PoliciesPage } from './pages/PoliciesPage'
 import { AuditReportsPage } from './pages/AuditReportsPage'
-import { AlertsPage } from './pages/AlertsPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { LoginPage } from './pages/LoginPage'
+import { AdminAccessPage } from './pages/AdminAccessPage'
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user } = useAuth()
@@ -22,6 +22,11 @@ function RequireAuth({ children }: { children: ReactNode }) {
 function RequirePermission({ permission, children }: { permission: string; children: ReactNode }) {
   const { user } = useAuth()
   return user?.role.permissions.includes(permission) ? children : <Navigate to="/" replace />
+}
+
+function RequirePlatformAdmin({ children }: { children: ReactNode }) {
+  const { user } = useAuth()
+  return user?.role.id === 'role-platform-admin' ? children : <Navigate to="/" replace />
 }
 
 function App() {
@@ -37,8 +42,9 @@ function App() {
             <Route path="approvals" element={<ApprovalsPage />} />
             <Route path="policies" element={<PoliciesPage />} />
             <Route path="audit" element={<AuditReportsPage />} />
-            <Route path="alerts" element={<AlertsPage />} />
+            <Route path="alerts" element={<Navigate to="/audit?tab=alerts" replace />} />
             <Route path="settings" element={<RequirePermission permission="settings.manage"><SettingsPage /></RequirePermission>} />
+            <Route path="settings/admin-access" element={<RequirePlatformAdmin><AdminAccessPage /></RequirePlatformAdmin>} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

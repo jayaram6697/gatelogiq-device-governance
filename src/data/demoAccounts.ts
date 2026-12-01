@@ -1,10 +1,15 @@
-import { adminUser } from './mockData'
+import { adminUser, customerDemoUser, roles } from './mockData'
 import type { Role, User } from '../types'
 
 export type DemoAccount = {
   email: string
+  username?: string
   password: string
   user: User
+}
+
+export type DemoLoginAccount = DemoAccount & {
+  label: string
 }
 
 export type DemoIdentity = {
@@ -17,7 +22,7 @@ const approverRole: Role = {
   name: 'Device Approver',
   responsibilities: 'Review and decide device approval requests.',
   scope_description: 'Tenant / assigned workspaces',
-  permissions: ['devices.read', 'devices.manage', 'audit.read'],
+  permissions: ['devices.read', 'devices.manage', 'devices.destructive', 'audit.read'],
 }
 
 const auditorRole: Role = {
@@ -36,7 +41,43 @@ const readOnlyDemoRole: Role = {
   permissions: ['devices.read', 'audit.read'],
 }
 
+const platformDemoAccount: DemoLoginAccount = {
+  label: 'Platform Super Admin',
+  email: 'superadmin@gatelogiq.com',
+  password: 'Demo@12345',
+  user: {
+    ...adminUser,
+    id: 'demo-superadmin',
+    name: 'Platform Demo Admin',
+    email: 'superadmin@gatelogiq.com',
+    role_id: roles[0].id,
+    role: roles[0],
+  },
+}
+
+const customerDemoAccount: DemoLoginAccount = {
+  label: 'Customer IT Admin',
+  email: 'itadmin@acme-demo.com',
+  password: 'Demo@12345',
+  user: customerDemoUser,
+}
+
+export const demoLoginAccounts: DemoLoginAccount[] = [platformDemoAccount, customerDemoAccount]
+
 export const demoAccounts: DemoAccount[] = [
+  ...demoLoginAccounts,
+  {
+    email: 'demo.admin@gatelogiq.com',
+    password: 'Demo@12345',
+    user: {
+      ...adminUser,
+      id: 'demo-admin',
+      name: 'Demo Platform Admin',
+      email: 'demo.admin@gatelogiq.com',
+      role_id: roles[0].id,
+      role: roles[0],
+    },
+  },
   {
     email: 'admin@acme.com',
     password: 'Admin@123',
