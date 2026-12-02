@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { Eye, EyeOff, ShieldCheck } from 'lucide-react'
+import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, ShieldCheck, UserCog } from 'lucide-react'
 import { Navigate } from 'react-router-dom'
 import { useAuth } from '../auth/authContext'
 import { createDemoIdentity, demoAccounts, demoLoginAccounts } from '../data/demoAccounts'
@@ -66,7 +66,7 @@ export function LoginPage() {
     <main className="login-screen">
       <section className="login-card" aria-labelledby="login-title">
         <header className="login-brand">
-          <span className="login-brand-mark" aria-hidden="true"><ShieldCheck size={30} /></span>
+          <span className="login-brand-mark" aria-hidden="true"><ShieldCheck size={22} /></span>
           <span className="login-brand-name">GateLogiq</span>
           <span className="login-brand-tagline">Device Governance</span>
         </header>
@@ -76,11 +76,15 @@ export function LoginPage() {
         </div>
         <form className="login-form" noValidate onSubmit={submit}>
           {demoAuthEnabled && <div className="login-demo-account-selector" role="group" aria-label="Demo accounts">
-            <strong>Demo accounts</strong>
+            <div className="login-demo-heading">
+              <strong>Demo accounts</strong>
+              <span>Quick fill</span>
+            </div>
             <div className="login-demo-account-buttons">
-              {demoLoginAccounts.map((account) => <button
+              {demoLoginAccounts.map((account, index) => <button
                 key={account.email}
                 type="button"
+                className={index === 0 ? 'login-demo-account-button login-demo-account-platform' : 'login-demo-account-button login-demo-account-customer'}
                 aria-pressed={selectedDemoAccount === account.email}
                 onClick={() => {
                   setEmail(account.email)
@@ -90,28 +94,40 @@ export function LoginPage() {
                   setPasswordError('')
                   setCredentialError('')
                 }}
-              >{account.label}</button>)}
+              >
+                <span className="login-demo-account-icon" aria-hidden="true">
+                  {index === 0 ? <ShieldCheck size={14} /> : <UserCog size={14} />}
+                </span>
+                <span className="login-demo-account-copy">
+                  <strong>{account.label}</strong>
+                  <small>{account.email}</small>
+                </span>
+              </button>)}
             </div>
-            <small>Select a role to fill the form, then click Sign in.</small>
+            <small>Select a role to fill the form, then click <span className="login-demo-action">Sign in</span>.</small>
           </div>}
           <label>
             <span>Email or username</span>
-            <input
-              type="text"
-              autoComplete="username"
-              placeholder="name@company.com or username"
-              value={email}
-              onChange={(event) => { setEmail(event.target.value); setSelectedDemoAccount(''); setEmailError(''); setCredentialError('') }}
-              aria-invalid={Boolean(emailError)}
-              aria-describedby={emailError ? 'login-identifier-error' : undefined}
-              required
-            />
+            <span className="login-field-control">
+              <Mail size={15} aria-hidden="true" />
+              <input
+                type="text"
+                autoComplete="username"
+                placeholder="name@company.com or username"
+                value={email}
+                onChange={(event) => { setEmail(event.target.value); setSelectedDemoAccount(''); setEmailError(''); setCredentialError('') }}
+                aria-invalid={Boolean(emailError)}
+                aria-describedby={emailError ? 'login-identifier-error' : undefined}
+                required
+              />
+            </span>
           </label>
           {emailError && <p className="validation-message" id="login-identifier-error">{emailError}</p>}
 
           <label>
             <span>Password</span>
-            <span className="login-password-wrap">
+            <span className="login-password-wrap login-field-control">
+              <LockKeyhole size={15} aria-hidden="true" />
               <input
                 type={showPassword ? 'text' : 'password'}
                 aria-label="Password"
@@ -138,7 +154,7 @@ export function LoginPage() {
           {credentialError && <p className="validation-message" role="alert">{credentialError}</p>}
 
           <button className="primary-button login-submit" type="submit">
-            Sign in
+            Sign in <ArrowRight size={16} aria-hidden="true" />
           </button>
         </form>
         <small className="login-demo-note">Demo accounts use sample data. Other email and password sign-ins use read-only demo access.</small>

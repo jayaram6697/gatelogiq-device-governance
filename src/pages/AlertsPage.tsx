@@ -34,6 +34,10 @@ export function AlertsPage({ embedded = false }: { embedded?: boolean }) {
     (workspaceFilter === 'all' || alert.workspace_id === workspaceFilter) &&
     (statusFilter === 'all' || alert.status === statusFilter),
   ).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+  const detailAlert = filteredAlerts[0] ?? null
+  const openAlertsCount = filteredAlerts.filter((alert) => alert.status === 'open').length
+  const highAlertsCount = filteredAlerts.filter((alert) => alert.severity === 'high').length
+  const mediumAlertsCount = filteredAlerts.filter((alert) => alert.severity === 'medium').length
 
   useEffect(() => {
     const timer = window.setTimeout(() => setLoaded(true), 120)
@@ -56,33 +60,76 @@ export function AlertsPage({ embedded = false }: { embedded?: boolean }) {
     setRevision((value) => value + 1)
   }
 
+  const requestAcknowledgement = (alert: Alert) => {
+    setSelectedAlert(alert)
+    setReason('')
+    setError('')
+  }
+
   return (
     <>
       {!embedded && <PageHeader title="Alerts" />}
-      <section className="alert-view">
-        <div className="audit-filters alert-filters">
-          <label>Workspace<select value={workspaceFilter} onChange={(event) => setWorkspaceFilter(event.target.value)}>
+      <section className="alert-view alert-triage-page">
+        <section className="alert-triage-hero">
+          <div className="alert-triage-hero-copy">
+            <span>Monitoring · Triage Queue</span>
+            <h1>Alerts</h1>
+            <p>Review open security, sync, and approval alerts across your workspaces and acknowledge resolved items.</p>
+          </div>
+          <div className="alert-triage-metrics" aria-label="Alert summary">
+            <div><span>Open</span><strong>{openAlertsCount}</strong></div>
+            <div><span>High</span><strong>{highAlertsCount}</strong></div>
+            <div><span>Medium</span><strong>{mediumAlertsCount}</strong></div>
+          </div>
+        </section>
+        <div className="audit-filters alert-filters alert-triage-filters">
+          <label className="alert-triage-filter-field"><span>Workspace</span><select value={workspaceFilter} onChange={(event) => setWorkspaceFilter(event.target.value)}>
             <option value="all">All allowed workspaces</option>
             {tenantWorkspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
           </select></label>
-          <label>Status<select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)}>
+          <label className="alert-triage-filter-field"><span>Status</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)}>
             <option value="all">All</option><option value="open">Open</option><option value="acknowledged">Acknowledged</option><option value="resolved">Resolved</option>
           </select></label>
-          <span>{filteredAlerts.length} alert{filteredAlerts.length === 1 ? '' : 's'}</span>
+          <span className="alert-count-pill">{filteredAlerts.length} alert{filteredAlerts.length === 1 ? '' : 's'}</span>
         </div>
         {!loaded && <div className="loading-state" role="status">Loading alerts…</div>}
-        {loaded && filteredAlerts.length === 0 && <div className="content-card"><EmptyState title="No alerts" description="No alerts match this tenant, workspace and status." /></div>}
-        {loaded && filteredAlerts.length > 0 && <div className="alert-list">
-          {filteredAlerts.map((alert) => <article className="alert-row" key={alert.id}>
-            <div className="alert-copy">
-              <div><span className="alert-category">{alertCategory(alert.type)}</span><span className={`status-badge ${alert.status === 'open' ? 'status-blocked' : 'status-pending'}`}>{alert.status}</span></div>
-              <h2>{alert.title}</h2>
-              <p>{alert.message}</p>
-              <small>{alert.severity} · {workspaces.find((workspace) => workspace.id === alert.workspace_id)?.name ?? alert.workspace_id} · {formatAdminTime(alert.created_at)}</small>
-              {alert.device_id && <Link to={`/devices/${alert.device_id}?workspaceId=${alert.workspace_id}`}>Open device</Link>}
+        {loaded && filteredAlerts.length === 0 && <div className="content-card alert-triage-empty"><EmptyState title="No alerts" description="No alerts match this tenant, workspace and status." /></div>}
+        {loaded && detailAlert && <div className="alert-triage-layout">
+          <div className="alert-list alert-triage-list">
+            {filteredAlerts.map((alert) => <article className={`alert-row alert-triage-card${alert.id === detailAlert.id ? ' alert-triage-card-selected' : ''}`} key={alert.id}>
+              <div className="alert-copy alert-triage-copy">
+                <div className="alert-triage-card-meta">
+                  <span className="alert-category">{alertCategory(alert.type)}</span>
+                  <span className={`status-badge alert-triage-status ${alert.status === 'open' ? 'status-blocked' : 'status-pending'}`}>{alert.status}</span>
+                  <span className={`alert-severity-pill alert-severity-${alert.severity}`}>{alert.severity}</span>
+                </div>
+                <h2>{alert.title}</h2>
+                <p>{alert.message}</p>
+                <small className="alert-triage-timestamp">{workspaces.find((workspace) => workspace.id === alert.workspace_id)?.name ?? alert.workspace_id} · {formatAdminTime(alert.created_at)}</small>
+                {alert.device_id && <Link className="alert-triage-device-link" to={`/devices/${alert.device_id}?workspaceId=${alert.workspace_id}`}>Open device</Link>}
+              </div>
+              {alert.status === 'open' && <button className="secondary-button alert-triage-acknowledge" type="button" onClick={() => requestAcknowledgement(alert)}>Acknowledge</button>}
+            </article>)}
+          </div>
+          <aside className="alert-inspector">
+            <div className="alert-inspector-heading">
+              <div>
+                <span>{alertCategory(detailAlert.type)}</span>
+                <h2>{detailAlert.title}</h2>
+              </div>
+              <span className={`status-badge alert-triage-status ${detailAlert.status === 'open' ? 'status-blocked' : 'status-pending'}`}>{detailAlert.status}</span>
             </div>
-            {alert.status === 'open' && <button className="secondary-button" type="button" onClick={() => { setSelectedAlert(alert); setReason(''); setError('') }}>Acknowledge</button>}
-          </article>)}
+            <p>{detailAlert.message}</p>
+            <div className="alert-inspector-tiles">
+              <div><span>Severity</span><strong>{detailAlert.severity}</strong></div>
+              <div><span>Workspace</span><strong>{workspaces.find((workspace) => workspace.id === detailAlert.workspace_id)?.name ?? detailAlert.workspace_id}</strong></div>
+              <div className="alert-inspector-time"><span>Timestamp</span><strong>{formatAdminTime(detailAlert.created_at)}</strong></div>
+            </div>
+            <div className="alert-inspector-actions">
+              {detailAlert.device_id && <Link className="alert-triage-device-link" to={`/devices/${detailAlert.device_id}?workspaceId=${detailAlert.workspace_id}`}>Open device</Link>}
+              {detailAlert.status === 'open' && <button className="primary-button" type="button" onClick={() => requestAcknowledgement(detailAlert)}>Acknowledge</button>}
+            </div>
+          </aside>
         </div>}
         <span className="sr-only" aria-live="polite">{revision ? `${revision} alert acknowledgements recorded.` : ''}</span>
       </section>

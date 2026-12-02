@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { Clock3, MapPin, Server } from 'lucide-react'
+import { Clock3, MapPin, Plus, Server } from 'lucide-react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
@@ -101,6 +101,9 @@ export function SettingsPage() {
   )
   const tenantUsers = users.filter((user) => user.tenant_id === tenantId)
   const tenantWorkspaces = workspaces.filter((workspace) => workspace.tenant_id === tenantId)
+  const connectedProviderCount = mdmProviders.filter((provider) => provider.status === 'connected').length
+  const consentGrantedProviderCount = mdmProviders.filter((provider) => provider.consent_status === 'granted').length
+  const healthyProviderCount = mdmProviders.filter((provider) => provider.health_status === 'healthy').length
   const tenantWorkspaceIds = new Set(tenantWorkspaces.map((workspace) => workspace.id))
   const visibleRoles = roles.filter((role) =>
     (canManageTenants || !role.tenant_id || role.tenant_id === tenantId) &&
@@ -454,6 +457,37 @@ export function SettingsPage() {
       empty={mdmProviders.length === 0}
       emptyContent={<div className="mdm-empty-state"><span className="mdm-empty-icon"><Server size={22} aria-hidden="true" /></span><EmptyState title="No records yet" description="Add a record to configure this area." /></div>}
     >
+      <div className="mdm-provider-cards">
+        {mdmProviders.map((provider) => {
+          const capabilityLabels = capabilityOptions.filter(([key]) => provider.capabilities[key] === true).map(([, label]) => label)
+          return <article className="mdm-provider-card" key={provider.id}>
+            <div className="mdm-provider-card-heading">
+              <span className="mdm-provider-tile" data-provider-type={provider.type}><Server size={18} aria-hidden="true" /></span>
+              <div className="mdm-provider-card-title">
+                <h2>{provider.name}</h2>
+                <p>{provider.type}</p>
+              </div>
+              <span className="mdm-state-pill" data-state={provider.health_status ?? provider.status}>{provider.health_status ?? provider.status}</span>
+            </div>
+            <div className="mdm-provider-card-status">
+              <span className="mdm-state-pill" data-state={provider.consent_status ?? 'not-recorded'}>consent: {provider.consent_status ?? 'Not recorded'}</span>
+              <span className="mdm-state-pill" data-state={provider.status}>{provider.status}</span>
+            </div>
+            <div className="mdm-provider-card-capabilities">
+              {capabilityLabels.length ? <>
+                {capabilityLabels.slice(0, 4).map((label) => <span className="mdm-capability-chip" key={label}>{label}</span>)}
+                {capabilityLabels.length > 4 && <span className="mdm-capability-chip mdm-capability-overflow" title={capabilityLabels.slice(4).join(', ')}>+{capabilityLabels.length - 4}</span>}
+              </> : <span className="mdm-capability-chip">None</span>}
+            </div>
+            <div className="mdm-provider-card-footer">
+              <div>
+                <span className="mdm-provider-card-schedule">Sync: {provider.sync_schedule_minutes ?? 'Not configured'} minutes</span>
+                <time className="mdm-provider-card-last-sync">{formatAdminTime(provider.last_sync_at)}</time>
+              </div>
+            </div>
+          </article>
+        })}
+      </div>
       <div className="table-card mdm-integrations-table"><table><thead><tr><th>Provider</th><th>Type</th><th>Consent</th><th>Status</th><th>Sync schedule</th><th>Capabilities</th><th>Health</th><th>Last sync</th></tr></thead><tbody>
         {mdmProviders.map((provider) => {
           const capabilityLabels = capabilityOptions.filter(([key]) => provider.capabilities[key] === true).map(([, label]) => label)
@@ -581,7 +615,36 @@ export function SettingsPage() {
   return (
     <>
       <div className={activeTab === 'integrations' ? 'mdm-page-header' : undefined}>
-        <PageHeader title={activeTab === 'integrations' ? 'MDM Settings' : 'Settings'} subtitle={activeTab === 'integrations' ? 'Manage connected device-management providers and their sync status.' : undefined} actionLabel={addLabel} actionDisabled={!canManage || (activeTab === 'tenants' && !canManageTenants)} actionTitle={!canManage || (activeTab === 'tenants' && !canManageTenants) ? 'Your role cannot do this' : undefined} onAction={() => openAddForm(activeTab === 'people' ? 'user' : 'default')} />
+        {activeTab === 'integrations'
+          ? <>
+            <div className="mdm-hero-heading">
+              <div className="mdm-hero-copy">
+                <div className="mdm-hero-title-row">
+                  <h1>MDM Settings</h1>
+                  <span className="mdm-integration-count">{mdmProviders.length} INTEGRATIONS</span>
+                </div>
+                <p>Manage connected device-management providers and their sync status.</p>
+              </div>
+              <button
+                className="primary-button mdm-add-integration"
+                type="button"
+                onClick={() => openAddForm('default')}
+                disabled={!canManage}
+                title={!canManage ? 'Your role cannot do this' : undefined}
+              >
+                <Plus size={17} aria-hidden="true" />{addLabel}
+              </button>
+            </div>
+            <div className="mdm-hero-footer">
+              <p className="scope-note mdm-active-scope"><MapPin size={15} aria-hidden="true" />Active scope: {tenantId} / {workspaceId}</p>
+              <div className="mdm-hero-summary" aria-label="Integration status summary">
+                <span><i aria-hidden="true" />{connectedProviderCount} connected</span>
+                <span><i aria-hidden="true" />{consentGrantedProviderCount} consent granted</span>
+                <span><i aria-hidden="true" />{healthyProviderCount} healthy</span>
+              </div>
+            </div>
+          </>
+          : <PageHeader title="Settings" actionLabel={addLabel} actionDisabled={!canManage || (activeTab === 'tenants' && !canManageTenants)} actionTitle={!canManage || (activeTab === 'tenants' && !canManageTenants) ? 'Your role cannot do this' : undefined} onAction={() => openAddForm(activeTab === 'people' ? 'user' : 'default')} />}
       </div>
       {activeTab !== 'integrations' && <Tabs tabs={visibleSettingsTabs} activeTab={activeTab} onChange={(tab) => {
         if (tab === 'admin-access') {
@@ -595,9 +658,7 @@ export function SettingsPage() {
       }} />}
       {!canManage && <p className="error-state" role="alert">Settings management permission is required for changes.</p>}
       <section className="settings-panel" data-revision={revision}>
-        {activeTab === 'integrations'
-          ? <div className="mdm-context-row"><p className="scope-note mdm-active-scope"><MapPin size={15} aria-hidden="true" />Active scope: {tenantId} / {workspaceId}</p><span className="mdm-integration-count">{mdmProviders.length} integrations</span></div>
-          : <p className="scope-note">Active scope: {tenantId} / {workspaceId}</p>}
+        {activeTab !== 'integrations' && <p className="scope-note">Active scope: {tenantId} / {workspaceId}</p>}
         {tabsContent}
       </section>
 

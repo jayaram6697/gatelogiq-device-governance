@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Building2, Check, ClipboardList, Eye, EyeOff, Info, MapPin, Pencil, Shield, ShieldCheck, UserPlus, UserRound } from 'lucide-react'
-import { EmptyState } from '../components/EmptyState'
+import { Building2, ClipboardList, Eye, EyeOff, Info, MapPin, ShieldCheck, UserPlus, UserRound, Users } from 'lucide-react'
 import { PageHeader } from '../components/PageHeader'
 import { useAuth } from '../auth/authContext'
 import { demoAccounts } from '../data/demoAccounts'
@@ -185,7 +184,7 @@ export function AdminAccessPage() {
         <h2 id="admin-access-role-title">Who does what</h2>
         <dl className="admin-access-role-list">
           <div>
-            <span className="admin-access-role-icon admin-access-role-platform"><Shield size={19} aria-hidden="true" /></span>
+            <span className="admin-access-role-icon admin-access-role-platform"><ShieldCheck size={19} aria-hidden="true" /></span>
             <div className="admin-access-role-copy">
               <dt>Platform Super Admin</dt>
               <dd>Creates the companies (tenants) on the platform and hands over control to that company&apos;s main admin.</dd>
@@ -208,13 +207,13 @@ export function AdminAccessPage() {
           <div className="admin-access-fields">
             <label>
               <span>Username</span>
-              <input value={form.username} onChange={(event) => updateField('username', event.target.value)} aria-invalid={Boolean(errors.username)} aria-describedby={errors.username ? 'admin-username-error' : undefined} autoComplete="off" required />
+              <input value={form.username} onChange={(event) => updateField('username', event.target.value)} aria-invalid={Boolean(errors.username)} aria-describedby={errors.username ? 'admin-username-error' : undefined} autoComplete="off" placeholder="e.g. itadmin.acme" required />
               {errors.username && <small className="validation-message" id="admin-username-error">{errors.username}</small>}
             </label>
             <label>
               <span>Password</span>
               <span className="admin-access-password">
-                <input type={showPassword ? 'text' : 'password'} value={form.password} onChange={(event) => updateField('password', event.target.value)} aria-invalid={Boolean(errors.password)} aria-describedby={errors.password ? 'admin-password-error' : undefined} autoComplete="new-password" minLength={8} required />
+                <input type={showPassword ? 'text' : 'password'} value={form.password} onChange={(event) => updateField('password', event.target.value)} aria-invalid={Boolean(errors.password)} aria-describedby={errors.password ? 'admin-password-error' : undefined} autoComplete="new-password" minLength={8} placeholder="Enter temporary password" required />
                 <button type="button" className="admin-access-password-toggle" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword((value) => !value)}>
                   {showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
                 </button>
@@ -223,12 +222,12 @@ export function AdminAccessPage() {
             </label>
             <label>
               <span>Email</span>
-              <input type="email" value={form.email} onChange={(event) => updateField('email', event.target.value)} aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? 'admin-email-error' : undefined} autoComplete="off" required />
+              <input type="email" value={form.email} onChange={(event) => updateField('email', event.target.value)} aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? 'admin-email-error' : undefined} autoComplete="off" placeholder="admin@company.com" required />
               {errors.email && <small className="validation-message" id="admin-email-error">{errors.email}</small>}
             </label>
             <label>
               <span>Mobile number</span>
-              <input type="tel" inputMode="numeric" pattern="[0-9]{10}" maxLength={10} value={form.mobile} onChange={(event) => updateField('mobile', event.target.value.replace(/\D/g, '').slice(0, 10))} aria-invalid={Boolean(errors.mobile)} aria-describedby={errors.mobile ? 'admin-mobile-error' : undefined} autoComplete="off" required />
+              <input type="tel" inputMode="numeric" pattern="[0-9]{10}" maxLength={10} value={form.mobile} onChange={(event) => updateField('mobile', event.target.value.replace(/\D/g, '').slice(0, 10))} aria-invalid={Boolean(errors.mobile)} aria-describedby={errors.mobile ? 'admin-mobile-error' : undefined} autoComplete="off" placeholder="+1 (555) 014-8920" required />
               {errors.mobile && <small className="validation-message" id="admin-mobile-error">{errors.mobile}</small>}
             </label>
           </div>
@@ -261,11 +260,7 @@ export function AdminAccessPage() {
           <div className="admin-access-level-options">
             {accessLevels.map((level) => <label className="admin-access-level-option" key={level.value}>
               <input type="radio" name="admin-access-level" value={level.value} checked={form.accessLevel === level.value} onChange={() => updateField('accessLevel', level.value)} required />
-              {level.value === 'view' ? <Eye size={18} className="admin-access-level-icon" aria-hidden="true" />
-                : level.value === 'edit' ? <Pencil size={18} className="admin-access-level-icon" aria-hidden="true" />
-                  : <ShieldCheck size={18} className="admin-access-level-icon" aria-hidden="true" />}
-              <span><strong>{level.label}</strong><small>{level.description}</small></span>
-              {form.accessLevel === level.value && <Check size={17} className="admin-access-level-check" aria-hidden="true" />}
+              <span><strong>{level.value === 'view' ? 'Viewer' : level.value === 'edit' ? 'Operator' : 'Company Owner'}</strong><small>{level.description}</small></span>
             </label>)}
           </div>
           {errors.accessLevel && <small className="validation-message" id="admin-access-level-error">{errors.accessLevel}</small>}
@@ -273,7 +268,7 @@ export function AdminAccessPage() {
 
         <label className="admin-access-reason">
           <span><ClipboardList size={17} aria-hidden="true" />Reason for creating this admin</span>
-          <textarea value={form.reason} onChange={(event) => updateField('reason', event.target.value)} aria-invalid={Boolean(errors.reason)} aria-describedby={errors.reason ? 'admin-reason-error' : undefined} required />
+          <textarea value={form.reason} onChange={(event) => updateField('reason', event.target.value)} aria-invalid={Boolean(errors.reason)} aria-describedby={errors.reason ? 'admin-reason-error' : undefined} placeholder="Document onboarding ticket or authorization reference…" required />
           {errors.reason && <small className="validation-message" id="admin-reason-error">{errors.reason}</small>}
         </label>
         <p className="data-limitation admin-access-demo-note"><Info size={17} aria-hidden="true" /><span>Demo only. The password stays in memory for sign-in and is not included in the user record, audit log, or this table. Accounts reset when the app is reloaded.</span></p>
@@ -284,9 +279,16 @@ export function AdminAccessPage() {
       </form>
 
       <section className="content-card admin-access-created" aria-labelledby="created-admins-title">
-        <h2 id="created-admins-title">Admins created</h2>
+        <div className="admin-access-created-heading">
+          <h2 id="created-admins-title">Admins created</h2>
+          <span className="admin-access-count">{createdAdmins.length}</span>
+        </div>
         {!loaded ? <p className="loading-state" role="status">Loading admins…</p>
-          : createdAdmins.length === 0 ? <EmptyState title="No admins created yet" description="Admins created from this page will appear here." />
+          : createdAdmins.length === 0 ? <div className="admin-access-empty-state" role="status">
+            <Users size={25} aria-hidden="true" />
+            <h3>No admins created yet</h3>
+            <p>Admins created from this page will appear here.</p>
+          </div>
             : <div className="table-card admin-access-table"><table>
               <thead><tr><th>Username</th><th>Email</th><th>Company</th><th>Access level</th></tr></thead>
               <tbody>{createdAdmins.map((admin) => {

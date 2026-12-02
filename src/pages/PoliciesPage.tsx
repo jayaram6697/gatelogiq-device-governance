@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Activity, LockKeyhole, ShieldCheck } from 'lucide-react'
+import { Activity, CircleCheck, LockKeyhole, ShieldCheck } from 'lucide-react'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { Tabs } from '../components/Tabs'
@@ -188,6 +188,17 @@ export function PoliciesPage() {
   const canManagePolicies = user?.role.permissions.includes('policies.manage') ?? false
   const currentDevices = deviceRecords.filter((device) => device.tenant_id === tenantId && device.workspace_id === workspaceId)
   const tenantUsers = users.filter((user) => user.tenant_id === tenantId)
+  const enabledApplicationsCount = applications.filter((application) => accessPolicy.enabled_application_ids.includes(application.id)).length
+  const enabledScopesCount = requestedScopes.filter((scope) => accessPolicy.authorized_scopes.includes(scope)).length
+  const enabledDenyCodesCount = denyCodes.filter((code) => accessPolicy.deny_reason_codes.includes(code)).length
+  const trackingSignalValues = Object.values(trackingPolicy.telemetry)
+  const enabledTrackingSignalCount = trackingSignalValues.filter(Boolean).length
+  const trackingClassificationLabels = [
+    { threshold: '≤1d', label: 'Active' },
+    { threshold: `≤${trackingPolicy.activity_threshold_days}d`, label: 'Recent' },
+    { threshold: `≤${trackingPolicy.dormant_threshold_days}d`, label: 'Inactive' },
+    { threshold: `>${trackingPolicy.dormant_threshold_days}d`, label: 'Dormant' },
+  ]
 
   const saveRules = () => {
     if (!canManagePolicies) return
@@ -316,14 +327,34 @@ export function PoliciesPage() {
 
   return (
     <>
-      <PageHeader
+      {activeTab === 'compliance' ? <div className="compliance-page-header">
+        <span className="compliance-page-icon" aria-hidden="true"><ShieldCheck size={23} /></span>
+        <PageHeader
+          title={pageTitle}
+          subtitle="Set rule severity, evaluation freshness and clear remediation guidance."
+          actionLabel={actionLabel}
+          actionIcon={<CircleCheck size={17} aria-hidden="true" />}
+          onAction={onAction}
+          actionDisabled={!canManagePolicies}
+          actionTitle={!canManagePolicies ? 'You do not have permission to change policies' : undefined}
+        />
+      </div> : <PageHeader
         title={pageTitle}
-        subtitle={activeTab === 'access' ? 'PWA access policy' : undefined}
+        subtitle={activeTab === 'access'
+          ? 'PWA access policy'
+          : activeTab === 'tracking'
+            ? 'Configure telemetry, activity classification, privacy, retention and tracking alert thresholds.'
+            : undefined}
         actionLabel={actionLabel}
+        actionIcon={activeTab === 'access'
+          ? <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 3.75h11l3 3v13.5H5z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" /><path d="M8 3.75v5h8v-5M8 20.25v-7h8v7" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" /></svg>
+          : activeTab === 'tracking'
+            ? <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 3.75h11l3 3v13.5H5z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" /><path d="M8 3.75v5h8v-5M8 20.25v-7h8v7" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" /></svg>
+            : undefined}
         onAction={onAction}
         actionDisabled={!canManagePolicies}
         actionTitle={!canManagePolicies ? 'You do not have permission to change policies' : undefined}
-      />
+      />}
       {showTabBar && <Tabs tabs={policyTabs} activeTab={activeTab} onChange={(tab) => {
         const nextParams = new URLSearchParams(searchParams)
         nextParams.set('tab', tab === 'access' ? 'pwa' : tab)
@@ -332,89 +363,180 @@ export function PoliciesPage() {
       }} />}
       {!canManagePolicies && <p className="error-state" role="alert">You do not have permission to change policies.</p>}
 
-      {activeTab === 'compliance' && <section className="policy-panel">
-        <div className="operation-heading policy-section-heading">
-          <span className="policy-heading-icon" aria-hidden="true"><ShieldCheck size={22} /></span>
-          <div className="policy-heading-copy"><h2>Set rule severity and freshness</h2><p>Set rule severity, evaluation freshness and clear remediation guidance.</p></div>
-          <div className="policy-heading-meta" aria-label="Compliance rule summary">
-            <span>{rules.length} rules</span>
-            <span>{rules.filter((rule) => rule.enabled).length} active</span>
-            <span>{rules.filter((rule) => rule.required).length} required</span>
+      {activeTab === 'compliance' && <fieldset className="policy-edit-fieldset compliance-layout" aria-label="Compliance policy settings" disabled={!canManagePolicies}>
+        <div className="compliance-rule-column">
+          <div className="compliance-section-heading">
+            <h2>Set rule severity and freshness</h2>
+            <div className="policy-heading-meta" aria-label="Compliance rule summary">
+              <span>{rules.length} rules</span>
+              <span className="compliance-active-count"><span aria-hidden="true" />{rules.filter((rule) => rule.enabled).length} active</span>
+            </div>
           </div>
-        </div>
-        <fieldset className="policy-edit-fieldset" aria-label="Compliance policy settings" disabled={!canManagePolicies}>
           {rules.length ? <div className="compliance-rule-list">
             {rules.map((rule) => <article className="compliance-rule-editor" data-severity={rule.severity} key={rule.id}>
-            <div className="policy-rule-meta">
-              <span className={`policy-severity-pill policy-severity-${rule.severity}`}>{rule.severity}</span>
-              <span className="policy-platform-pill">{rule.platform === 'All' ? 'All platforms' : rule.platform}</span>
-            </div>
-            <label>Rule name<input value={rule.name} onChange={(event) => setRules((current) => current.map((item) => item.id === rule.id ? { ...item, name: event.target.value } : item))} /></label>
-            {ruleErrors[`${rule.id}-name`] && <p className="validation-message">{ruleErrors[`${rule.id}-name`]}</p>}
-            <p className="muted-copy">{rule.description}</p>
-            <div className="policy-field-row">
-              <label>Severity<select value={rule.severity} onChange={(event) => setRules((current) => current.map((item) => item.id === rule.id ? { ...item, severity: event.target.value as ComplianceRule['severity'] } : item))}>
-                {(['critical', 'high', 'medium', 'low'] as const).map((severity) => <option key={severity} value={severity}>{severity}</option>)}
-              </select></label>
-              <label>Freshness limit (days)<input type="number" min="1" value={rule.freshness_days} onChange={(event) => setRules((current) => current.map((item) => item.id === rule.id ? { ...item, freshness_days: Number(event.target.value) } : item))} /></label>
-            </div>
-            {ruleErrors[`${rule.id}-freshness`] && <p className="validation-message">{ruleErrors[`${rule.id}-freshness`]}</p>}
-            <label>Remediation guidance<textarea value={rule.remediation_guidance} onChange={(event) => setRules((current) => current.map((item) => item.id === rule.id ? { ...item, remediation_guidance: event.target.value } : item))} /></label>
-            {ruleErrors[`${rule.id}-remediation`] && <p className="validation-message">{ruleErrors[`${rule.id}-remediation`]}</p>}
-            <div className="rule-state"><label className="check-field"><input type="checkbox" checked={rule.enabled} onChange={(event) => setRules((current) => current.map((item) => item.id === rule.id ? { ...item, enabled: event.target.checked } : item))} />Enabled</label>
-              <label className="check-field"><input type="checkbox" checked={rule.required} onChange={(event) => setRules((current) => current.map((item) => item.id === rule.id ? { ...item, required: event.target.checked } : item))} />Required</label></div>
+              <div className="compliance-rule-card-header">
+                <span className="compliance-rule-icon" aria-hidden="true">
+                  {rule.id === 'rule-encryption' ? <svg viewBox="0 0 24 24" fill="none">
+                    <rect x="5.5" y="10" width="13" height="10" rx="2" stroke="currentColor" strokeWidth="1.7" />
+                    <path d="M8.5 10V7.5a3.5 3.5 0 0 1 7 0V10m-3.5 4v2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg> : <svg viewBox="0 0 24 24" fill="none">
+                    <rect x="7" y="2.75" width="10" height="18.5" rx="2" stroke="currentColor" strokeWidth="1.7" />
+                    <path d="M10 5.5h4M11 18.5h2m-3.5-6 1.7 1.7 3.3-3.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>}
+                </span>
+                <div className="compliance-rule-card-main">
+                  <div className="compliance-rule-topline">
+                    <div className="policy-rule-meta">
+                      <span className={`policy-severity-pill policy-severity-${rule.severity}`}><span className="compliance-severity-dot" aria-hidden="true" />{rule.severity}</span>
+                      <span className="policy-platform-pill">{rule.platform === 'All' ? 'All platforms' : rule.platform}</span>
+                    </div>
+                    <div className="rule-state">
+                      <label className="check-field"><input type="checkbox" checked={rule.enabled} onChange={(event) => setRules((current) => current.map((item) => item.id === rule.id ? { ...item, enabled: event.target.checked } : item))} />Enabled</label>
+                      <label className="check-field"><input type="checkbox" checked={rule.required} onChange={(event) => setRules((current) => current.map((item) => item.id === rule.id ? { ...item, required: event.target.checked } : item))} />Required</label>
+                    </div>
+                  </div>
+                  <label className="rule-name-field">RULE NAME<input value={rule.name} onChange={(event) => setRules((current) => current.map((item) => item.id === rule.id ? { ...item, name: event.target.value } : item))} /></label>
+                  {ruleErrors[`${rule.id}-name`] && <p className="validation-message">{ruleErrors[`${rule.id}-name`]}</p>}
+                  <p className="muted-copy">{rule.description}</p>
+                </div>
+              </div>
+              <div className="compliance-rule-fields">
+                <label>Severity<select value={rule.severity} onChange={(event) => setRules((current) => current.map((item) => item.id === rule.id ? { ...item, severity: event.target.value as ComplianceRule['severity'] } : item))}>
+                  {(['critical', 'high', 'medium', 'low'] as const).map((severity) => <option key={severity} value={severity}>{severity}</option>)}
+                </select></label>
+                <div className="compliance-rule-field">
+                  <label>Freshness limit (days)<input type="number" min="1" value={rule.freshness_days} onChange={(event) => setRules((current) => current.map((item) => item.id === rule.id ? { ...item, freshness_days: Number(event.target.value) } : item))} /></label>
+                  {ruleErrors[`${rule.id}-freshness`] && <p className="validation-message">{ruleErrors[`${rule.id}-freshness`]}</p>}
+                </div>
+                <div className="compliance-rule-field">
+                  <label>Remediation guidance<textarea value={rule.remediation_guidance} onChange={(event) => setRules((current) => current.map((item) => item.id === rule.id ? { ...item, remediation_guidance: event.target.value } : item))} /></label>
+                  {ruleErrors[`${rule.id}-remediation`] && <p className="validation-message">{ruleErrors[`${rule.id}-remediation`]}</p>}
+                </div>
+              </div>
             </article>)}
           </div> : <EmptyState title="No compliance rules" description="Create a compliance rule to define device posture requirements." />}
-          <label className="reason-field">Reason for changes<textarea value={ruleReason} onChange={(event) => { setRuleReason(event.target.value); setRuleErrors((current) => ({ ...current, reason: '' })) }} /></label>
-          {ruleErrors.reason && <p className="validation-message">{ruleErrors.reason}</p>}
-          {ruleErrors.permission && <p className="validation-message">{ruleErrors.permission}</p>}
-        </fieldset>
-      </section>}
+        </div>
+        <aside className="compliance-rail" aria-label="Compliance summary and change reason">
+          <section className="compliance-summary-card">
+            <div className="compliance-summary-heading">
+              <h2>Policy posture summary</h2>
+              <span>{rules.filter((rule) => rule.enabled).length} / {rules.length}</span>
+            </div>
+            <div className="compliance-summary-tiles">
+              <div><span>Active rules</span><strong>{rules.filter((rule) => rule.enabled).length}</strong></div>
+              <div><span>Required</span><strong>{rules.filter((rule) => rule.required).length}</strong></div>
+            </div>
+            <div className="compliance-severity-summary">
+              {(['critical', 'high', 'medium', 'low'] as const)
+                .map((severity) => ({ severity, count: rules.filter((rule) => rule.severity === severity).length }))
+                .filter(({ count }) => count > 0)
+                .map(({ severity, count }) => <div className={`compliance-severity-row compliance-severity-${severity}`} key={severity}>
+                  <span className="compliance-severity-dot" aria-hidden="true" />
+                  <span>{severity}</span>
+                  <strong>{count}</strong>
+                </div>)}
+            </div>
+          </section>
+          <section className="compliance-reason-card">
+            <h2>Reason for changes</h2>
+            <p>Recorded in Audit Logs when rules are saved.</p>
+            <label className="reason-field"><span className="sr-only">Reason for changes</span><textarea value={ruleReason} placeholder="Document why rule severity, freshness windows, or remediation guidance changed..." onChange={(event) => { setRuleReason(event.target.value); setRuleErrors((current) => ({ ...current, reason: '' })) }} /></label>
+            {ruleErrors.reason && <p className="validation-message">{ruleErrors.reason}</p>}
+            {ruleErrors.permission && <p className="validation-message">{ruleErrors.permission}</p>}
+            <button type="button" className="primary-button compliance-save-button" onClick={saveRules} disabled={!canManagePolicies} title={!canManagePolicies ? 'You do not have permission to change policies' : undefined}>Save rules<CircleCheck size={17} aria-hidden="true" /></button>
+          </section>
+        </aside>
+      </fieldset>}
 
-      {activeTab === 'access' && <section className="policy-panel">
-        <div className="operation-heading policy-section-heading">
-          <span className="policy-heading-icon policy-heading-access" aria-hidden="true"><LockKeyhole size={22} /></span>
-          <div className="policy-heading-copy"><h2>Access conditions</h2><p>Block unknown or unsafe phones and laptops from company PWAs and APIs. For example, block devices missing a required screen lock or running outdated software. Allow access only when all seven checks below pass.</p><p>Employees keep using their company PWA; they do not need a separate GateLogiq app. When connected, the access service checks sign-in and device status in the background. This demo is not connected to a live company PWA.</p></div>
+      {activeTab === 'access' && <section className="policy-panel pwa-access-page">
+        <div className="pwa-access-hero">
+          <div className="pwa-access-hero-copy">
+            <div className="pwa-access-hero-chips">
+              <span className="pwa-access-condition-chip"><LockKeyhole size={14} aria-hidden="true" />Access conditions</span>
+              <span className={`pwa-policy-status${accessPolicy.enabled ? ' pwa-policy-status-active' : ' pwa-policy-status-inactive'}`}>
+                {accessPolicy.enabled ? 'Policy active' : 'Policy inactive'}
+              </span>
+            </div>
+            <h2>{accessPolicy.name}</h2>
+            <p>Block unknown or unsafe phones and laptops from company PWAs and APIs. For example, block devices missing a required screen lock or running outdated software. Allow access only when all seven checks below pass.</p>
+          </div>
+          <div className="pwa-access-metrics" aria-label="Policy counts">
+            <div className="pwa-access-metric"><span>Apps</span><strong>{enabledApplicationsCount} / {applications.length}</strong></div>
+            <div className="pwa-access-metric"><span>API scopes</span><strong>{enabledScopesCount} / {requestedScopes.length}</strong></div>
+            <div className="pwa-access-metric"><span>Deny codes</span><strong>{enabledDenyCodesCount} / {denyCodes.length}</strong></div>
+          </div>
         </div>
         <fieldset className="policy-edit-fieldset" aria-label="PWA access policy settings" disabled={!canManagePolicies}>
-        <div className="policy-form-grid">
-          <label>Policy name<input value={accessPolicy.name} onChange={(event) => setAccessPolicy((current) => ({ ...current, name: event.target.value }))} /></label>
-          <label>Policy description<textarea value={accessPolicy.description} onChange={(event) => setAccessPolicy((current) => ({ ...current, description: event.target.value }))} /></label>
-          <label className="check-field"><input type="checkbox" checked={accessPolicy.enabled} onChange={(event) => setAccessPolicy((current) => ({ ...current, enabled: event.target.checked }))} />Policy enabled</label>
-          <label className="check-field"><input type="checkbox" checked={accessPolicy.allowed} onChange={(event) => setAccessPolicy((current) => ({ ...current, allowed: event.target.checked }))} />Allow access when all checks pass</label>
-          <label className="check-field"><input type="checkbox" checked={accessPolicy.requires_approval} onChange={(event) => setAccessPolicy((current) => ({ ...current, requires_approval: event.target.checked }))} />Require customer approval</label>
-        </div>
-        <h3>Applications enabled for this scope</h3>
-        <div className="deny-code-grid">{applications.map((application) => <label className="check-field" key={application.id}>
-          <input type="checkbox" checked={accessPolicy.enabled_application_ids.includes(application.id)} onChange={(event) => setAccessPolicy((current) => ({
-            ...current,
-            enabled_application_ids: event.target.checked
-              ? [...current.enabled_application_ids, application.id]
-              : current.enabled_application_ids.filter((id) => id !== application.id),
-          }))} />{application.name}
-        </label>)}</div>
-        <h3>Authorized API scopes</h3>
-        <div className="deny-code-grid">{requestedScopes.map((scope) => <label className="check-field" key={scope}>
-          <input type="checkbox" checked={accessPolicy.authorized_scopes.includes(scope)} onChange={(event) => setAccessPolicy((current) => ({
-            ...current,
-            authorized_scopes: event.target.checked
-              ? [...current.authorized_scopes, scope]
-              : current.authorized_scopes.filter((item) => item !== scope),
-          }))} />{scope}
-        </label>)}</div>
-        <h3>Mandatory authorization checks</h3>
-        <ul className="authorization-checks">{requiredAuthorizationChecks.map((check) => <li key={check}><span aria-hidden="true">✓</span>{check}</li>)}</ul>
-        <h3>Deny reason codes</h3>
-        <div className="deny-code-grid">{denyCodes.map((code) => <label className="check-field" key={code}>
-          <input type="checkbox" checked={accessPolicy.deny_reason_codes.includes(code)} onChange={(event) => setAccessPolicy((current) => ({
-            ...current,
-            deny_reason_codes: event.target.checked
-              ? [...current.deny_reason_codes, code]
-              : current.deny_reason_codes.filter((item) => item !== code),
-          }))} />{code}
-        </label>)}</div>
-        {accessError && <p className="validation-message" role="alert">{accessError}</p>}
-        <label className="reason-field">Reason for changes<textarea value={accessReason} onChange={(event) => setAccessReason(event.target.value)} /></label>
+          <div className="pwa-configuration-row">
+            <section className="pwa-policy-card pwa-configuration-card">
+              <h2>Policy configuration</h2>
+              <div className="pwa-config-fields">
+                <label>Policy name<input value={accessPolicy.name} onChange={(event) => setAccessPolicy((current) => ({ ...current, name: event.target.value }))} /></label>
+                <label>Policy description<textarea value={accessPolicy.description} onChange={(event) => setAccessPolicy((current) => ({ ...current, description: event.target.value }))} /></label>
+              </div>
+              <div className="pwa-toggle-list">
+                <label className="check-field pwa-toggle-row"><input type="checkbox" checked={accessPolicy.enabled} onChange={(event) => setAccessPolicy((current) => ({ ...current, enabled: event.target.checked }))} />Policy enabled</label>
+                <label className="check-field pwa-toggle-row"><input type="checkbox" checked={accessPolicy.allowed} onChange={(event) => setAccessPolicy((current) => ({ ...current, allowed: event.target.checked }))} />Allow access when all checks pass</label>
+                <label className="check-field pwa-toggle-row"><input type="checkbox" checked={accessPolicy.requires_approval} onChange={(event) => setAccessPolicy((current) => ({ ...current, requires_approval: event.target.checked }))} />Require customer approval</label>
+              </div>
+            </section>
+            <section className="pwa-policy-card pwa-authorization-card">
+              <div className="pwa-card-heading">
+                <h2>Mandatory authorization checks</h2>
+                <span className="pwa-check-count">{requiredAuthorizationChecks.length} / {requiredAuthorizationChecks.length}</span>
+              </div>
+              <ul className="authorization-checks">{requiredAuthorizationChecks.map((check) => <li key={check}><span className="pwa-check-icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="9" fill="currentColor" /><path d="m5.8 10.1 2.7 2.7 5.8-6" stroke="white" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg></span>{check}</li>)}</ul>
+              <div className="pwa-explainer"><p>Employees keep using their company PWA; they do not need a separate GateLogiq app. When connected, the access service checks sign-in and device status in the background. This demo is not connected to a live company PWA.</p></div>
+            </section>
+          </div>
+          <div className="pwa-apps-scopes-row">
+            <section className="pwa-policy-card pwa-applications-card">
+              <h2>Applications enabled for this scope</h2>
+              <div className="pwa-applications-list">{applications.map((application) => <label className="check-field pwa-app-row" key={application.id}>
+                <span className="pwa-app-icon" aria-hidden="true">
+                  {application.name.includes('Teams') ? <svg viewBox="0 0 24 24" fill="none"><circle cx="9" cy="8" r="2.5" stroke="currentColor" strokeWidth="1.7" /><circle cx="16.5" cy="9" r="2" stroke="currentColor" strokeWidth="1.7" /><path d="M3.8 18c.4-2.7 2.2-4.1 5.2-4.1s4.8 1.4 5.2 4.1M14 14.3c2.8-.5 4.6.7 5.1 3.2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg>
+                    : application.name.includes('Outlook') ? <svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="5" width="17" height="14" rx="2" stroke="currentColor" strokeWidth="1.7" /><path d="m4.5 7 7.5 5.5L19.5 7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                      : <svg viewBox="0 0 24 24" fill="none"><path d="M12 2.8 19 5.4v5.3c0 4.5-2.8 8.1-7 10.7-4.2-2.6-7-6.2-7-10.7V5.4z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" /><path d="m8.7 11.8 2.1 2.1 4.6-4.7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>}
+                </span>
+                <span className="pwa-app-name">{application.name}</span>
+                <input type="checkbox" checked={accessPolicy.enabled_application_ids.includes(application.id)} onChange={(event) => setAccessPolicy((current) => ({
+                  ...current,
+                  enabled_application_ids: event.target.checked
+                    ? [...current.enabled_application_ids, application.id]
+                    : current.enabled_application_ids.filter((id) => id !== application.id),
+                }))} />
+              </label>)}</div>
+            </section>
+            <section className="pwa-policy-card pwa-scopes-card">
+              <h2>Authorized API scopes</h2>
+              <div className="deny-code-grid pwa-scopes-grid">{requestedScopes.map((scope) => <label className="check-field pwa-scope-row" key={scope}>
+                <input type="checkbox" checked={accessPolicy.authorized_scopes.includes(scope)} onChange={(event) => setAccessPolicy((current) => ({
+                  ...current,
+                  authorized_scopes: event.target.checked
+                    ? [...current.authorized_scopes, scope]
+                    : current.authorized_scopes.filter((item) => item !== scope),
+                }))} />
+                <span>{scope}</span>
+              </label>)}</div>
+            </section>
+          </div>
+          <section className="pwa-policy-card pwa-deny-card">
+            <div className="pwa-deny-heading">
+              <div><h2>Deny reason codes</h2><p>Structured denial codes returned to connected PWAs and APIs when checks fail</p></div>
+              <span className="pwa-deny-count">{enabledDenyCodesCount} / {denyCodes.length} enabled</span>
+            </div>
+            <div className="deny-code-grid pwa-deny-grid">{denyCodes.map((code) => <label className="check-field pwa-deny-row" key={code}>
+              <input type="checkbox" checked={accessPolicy.deny_reason_codes.includes(code)} onChange={(event) => setAccessPolicy((current) => ({
+                ...current,
+                deny_reason_codes: event.target.checked
+                  ? [...current.deny_reason_codes, code]
+                  : current.deny_reason_codes.filter((item) => item !== code),
+              }))} />
+              <span>{code}</span>
+            </label>)}</div>
+          </section>
+          {accessError && <p className="validation-message" role="alert">{accessError}</p>}
+          <label className="reason-field">Reason for changes<textarea value={accessReason} onChange={(event) => setAccessReason(event.target.value)} /></label>
         </fieldset>
 
         <div className="device-test-tool">
@@ -447,63 +569,98 @@ export function PoliciesPage() {
         <div className="reason-field"><span>Configuration scope</span><strong>{tenantId} / {workspaceId}</strong></div>
       </section>}
 
-      {activeTab === 'tracking' && <section className="policy-panel">
-        <div className="operation-heading policy-section-heading">
-          <span className="policy-heading-icon policy-heading-tracking" aria-hidden="true"><Activity size={22} /></span>
-          <div className="policy-heading-copy"><h2>Configure tracking rules</h2><p>Configure telemetry, activity classification, privacy, retention and tracking alert thresholds.</p></div>
-        </div>
-        <fieldset className="policy-edit-fieldset" aria-label="Tracking policy settings" disabled={!canManagePolicies}>
-        <label>Policy name<input value={trackingPolicy.name} onChange={(event) => setTrackingPolicy((current) => ({ ...current, name: event.target.value }))} /></label>
-        {trackingErrors.name && <p className="validation-message">{trackingErrors.name}</p>}
-        <div className="policy-subsection"><h3>Telemetry</h3>
-          {([
-            ['pwa_activity', 'Meaningful PWA activity'],
-            ['app_usage', 'Application usage'],
-            ['mdm_signals', 'MDM signals'],
-            ['network_observations', 'Network observations'],
-            ['location_history', 'Location history (off by default)'],
-          ] as const).map(([key, label]) => <label className="check-field" key={key}>
-            <input type="checkbox" checked={trackingPolicy.telemetry[key]} onChange={(event) => setTrackingPolicy((current) => ({ ...current, telemetry: { ...current.telemetry, [key]: event.target.checked } }))} />{label}
-          </label>)}
-        </div>
-        <div className="policy-subsection"><h3>Inactivity thresholds</h3><div className="policy-field-row">
-          <label>Recently active through (days)<input type="number" min="1" value={trackingPolicy.activity_threshold_days} onChange={(event) => setTrackingPolicy((current) => ({ ...current, activity_threshold_days: Number(event.target.value) }))} /></label>
-          <label>Dormant after (days)<input type="number" min="1" value={trackingPolicy.dormant_threshold_days} onChange={(event) => setTrackingPolicy((current) => ({ ...current, dormant_threshold_days: Number(event.target.value) }))} /></label>
-          <label>Stale source after (days)<input type="number" min="1" value={trackingPolicy.stale_source_days} onChange={(event) => setTrackingPolicy((current) => ({ ...current, stale_source_days: Number(event.target.value) }))} /></label>
-        </div>
-          <p className="data-limitation">Default classification: Active Today ≤ 1 day, Recently Active ≤ 7 days, Inactive ≤ 30 days, Dormant &gt; 30 days. Thresholds can be configured per tenant/workspace.</p>
-          {trackingErrors.activity_threshold_days && <p className="validation-message">{trackingErrors.activity_threshold_days}</p>}
-          {trackingErrors.dormant_threshold_days && <p className="validation-message">{trackingErrors.dormant_threshold_days}</p>}
-          {trackingErrors.stale_source_days && <p className="validation-message">{trackingErrors.stale_source_days}</p>}
-        </div>
-        <div className="policy-subsection"><h3>Privacy and retention</h3>
-          <label className="check-field"><input type="checkbox" checked={trackingPolicy.privacy.mask_identifiers} onChange={(event) => setTrackingPolicy((current) => ({ ...current, privacy: { ...current.privacy, mask_identifiers: event.target.checked } }))} />Mask serial, IMEI and MAC by default</label>
-          <label className="check-field"><input type="checkbox" checked={trackingPolicy.privacy.location_requires_reason} onChange={(event) => setTrackingPolicy((current) => ({ ...current, privacy: { ...current.privacy, location_requires_reason: event.target.checked } }))} />Require a reason and audit event for location access</label>
-          <div className="policy-field-row">
-            <label>Activity retention (days)<input type="number" min="1" value={trackingPolicy.retain_activity_days} onChange={(event) => setTrackingPolicy((current) => ({ ...current, retain_activity_days: Number(event.target.value) }))} /></label>
-            <label>Network history retention (days)<input type="number" min="1" value={trackingPolicy.privacy.network_history_days} onChange={(event) => setTrackingPolicy((current) => ({ ...current, privacy: { ...current.privacy, network_history_days: Number(event.target.value) } }))} /></label>
-            <label>Identifier history retention (days)<input type="number" min="1" value={trackingPolicy.privacy.identifier_history_days} onChange={(event) => setTrackingPolicy((current) => ({ ...current, privacy: { ...current.privacy, identifier_history_days: Number(event.target.value) } }))} /></label>
+      {activeTab === 'tracking' && <section className="tracking-policy-page">
+        <section className="tracking-policy-hero" aria-label="Tracking policy summary">
+          <div className="tracking-hero-copy">
+            <div className="tracking-hero-badges">
+              <span className="tracking-configure-chip"><Activity size={14} aria-hidden="true" />Configure tracking rules</span>
+              <span className="tracking-scope-chip">Active scope: {tenantId} / {workspaceId}</span>
+            </div>
+            <h2>{trackingPolicy.name}</h2>
+            <p>Default classification: Active Today ≤ 1 day, Recently Active ≤ 7 days, Inactive ≤ 30 days, Dormant &gt; 30 days. Thresholds can be configured per tenant/workspace.</p>
           </div>
-          {trackingErrors.retain_activity_days && <p className="validation-message">{trackingErrors.retain_activity_days}</p>}
-          {trackingErrors.network_history_days && <p className="validation-message">{trackingErrors.network_history_days}</p>}
-          {trackingErrors.identifier_history_days && <p className="validation-message">{trackingErrors.identifier_history_days}</p>}
-        </div>
-        <div className="policy-subsection"><h3>Alert thresholds</h3>
-          <label className="check-field"><input type="checkbox" checked={trackingPolicy.alert_thresholds.never_used} onChange={(event) => setTrackingPolicy((current) => ({ ...current, alert_thresholds: { ...current.alert_thresholds, never_used: event.target.checked } }))} />Alert when an approved device is never used</label>
-          <div className="policy-field-row">
-            <label>No activity after (days)<input type="number" min="1" value={trackingPolicy.alert_thresholds.no_activity_days} onChange={(event) => setTrackingPolicy((current) => ({ ...current, alert_thresholds: { ...current.alert_thresholds, no_activity_days: Number(event.target.value) } }))} /></label>
-            <label>Repeated authentication failures<input type="number" min="1" value={trackingPolicy.alert_thresholds.repeated_auth_failures} onChange={(event) => setTrackingPolicy((current) => ({ ...current, alert_thresholds: { ...current.alert_thresholds, repeated_auth_failures: Number(event.target.value) } }))} /></label>
-            <label>Unusual devices per user<input type="number" min="1" value={trackingPolicy.alert_thresholds.unusual_devices_per_user} onChange={(event) => setTrackingPolicy((current) => ({ ...current, alert_thresholds: { ...current.alert_thresholds, unusual_devices_per_user: Number(event.target.value) } }))} /></label>
+          <div className="tracking-hero-metrics" aria-label="Tracking policy metrics">
+            <div className="tracking-hero-metric"><span>Signals</span><strong>{enabledTrackingSignalCount} / {trackingSignalValues.length}</strong></div>
+            <div className="tracking-hero-metric"><span>Retention</span><strong>{trackingPolicy.retain_activity_days}d</strong></div>
+            <div className="tracking-hero-metric"><span>Dormant</span><strong>{trackingPolicy.dormant_threshold_days}d</strong></div>
           </div>
-          {trackingErrors.no_activity_days && <p className="validation-message">{trackingErrors.no_activity_days}</p>}
-          {trackingErrors.repeated_auth_failures && <p className="validation-message">{trackingErrors.repeated_auth_failures}</p>}
-          {trackingErrors.unusual_devices_per_user && <p className="validation-message">{trackingErrors.unusual_devices_per_user}</p>}
-        </div>
-        <label className="reason-field">Reason for changes<textarea value={trackingReason} onChange={(event) => { setTrackingReason(event.target.value); setTrackingErrors((current) => ({ ...current, reason: '' })) }} /></label>
-        {trackingErrors.reason && <p className="validation-message">{trackingErrors.reason}</p>}
-        {trackingErrors.permission && <p className="validation-message">{trackingErrors.permission}</p>}
+        </section>
+
+        <fieldset className="policy-edit-fieldset tracking-policy-grid" aria-label="Tracking policy settings" disabled={!canManagePolicies}>
+          <section className="tracking-policy-card tracking-telemetry-card">
+            <h2>Telemetry</h2>
+            <label className="tracking-policy-name"><span>Policy name</span><input value={trackingPolicy.name} onChange={(event) => setTrackingPolicy((current) => ({ ...current, name: event.target.value }))} /></label>
+            {trackingErrors.name && <p className="validation-message">{trackingErrors.name}</p>}
+            <div className="tracking-telemetry-list">
+              {([
+                ['pwa_activity', 'Meaningful PWA activity'],
+                ['app_usage', 'Application usage'],
+                ['mdm_signals', 'MDM signals'],
+                ['network_observations', 'Network observations'],
+                ['location_history', 'Location history (off by default)'],
+              ] as const).map(([key, label]) => <label className="check-field" key={key}>
+                <input type="checkbox" checked={trackingPolicy.telemetry[key]} onChange={(event) => setTrackingPolicy((current) => ({ ...current, telemetry: { ...current.telemetry, [key]: event.target.checked } }))} />
+                <span>{label}</span>
+                {key === 'location_history' && <span className="tracking-opt-in-pill" aria-hidden="true">Opt-in</span>}
+              </label>)}
+            </div>
+          </section>
+
+          <section className="tracking-policy-card tracking-threshold-card">
+            <h2>Inactivity thresholds</h2>
+            <div className="tracking-number-list">
+              <label className="tracking-number-row"><span>Recently active through (days)</span><input type="number" min="1" value={trackingPolicy.activity_threshold_days} onChange={(event) => setTrackingPolicy((current) => ({ ...current, activity_threshold_days: Number(event.target.value) }))} /></label>
+              <label className="tracking-number-row"><span>Dormant after (days)</span><input type="number" min="1" value={trackingPolicy.dormant_threshold_days} onChange={(event) => setTrackingPolicy((current) => ({ ...current, dormant_threshold_days: Number(event.target.value) }))} /></label>
+              <label className="tracking-number-row"><span>Stale source after (days)</span><input type="number" min="1" value={trackingPolicy.stale_source_days} onChange={(event) => setTrackingPolicy((current) => ({ ...current, stale_source_days: Number(event.target.value) }))} /></label>
+            </div>
+            {trackingErrors.activity_threshold_days && <p className="validation-message">{trackingErrors.activity_threshold_days}</p>}
+            {trackingErrors.dormant_threshold_days && <p className="validation-message">{trackingErrors.dormant_threshold_days}</p>}
+            {trackingErrors.stale_source_days && <p className="validation-message">{trackingErrors.stale_source_days}</p>}
+            <div className="tracking-classification-scale">
+              <span className="tracking-scale-title">Classification scale</span>
+              <div className="tracking-scale-bar" aria-hidden="true"><span /><span /><span /><span /></div>
+              <div className="tracking-scale-labels">{trackingClassificationLabels.map(({ threshold, label }) => <span key={label}>{threshold} {label}</span>)}</div>
+            </div>
+          </section>
+
+          <section className="tracking-policy-card tracking-retention-card">
+            <h2>Privacy and retention</h2>
+            <div className="tracking-telemetry-list">
+              <label className="check-field"><input type="checkbox" checked={trackingPolicy.privacy.mask_identifiers} onChange={(event) => setTrackingPolicy((current) => ({ ...current, privacy: { ...current.privacy, mask_identifiers: event.target.checked } }))} />Mask serial, IMEI and MAC by default</label>
+              <label className="check-field"><input type="checkbox" checked={trackingPolicy.privacy.location_requires_reason} onChange={(event) => setTrackingPolicy((current) => ({ ...current, privacy: { ...current.privacy, location_requires_reason: event.target.checked } }))} />Require a reason and audit event for location access</label>
+            </div>
+            <div className="tracking-number-list">
+              <label className="tracking-number-row"><span>Activity retention (days)</span><input type="number" min="1" value={trackingPolicy.retain_activity_days} onChange={(event) => setTrackingPolicy((current) => ({ ...current, retain_activity_days: Number(event.target.value) }))} /></label>
+              <label className="tracking-number-row"><span>Network history retention (days)</span><input type="number" min="1" value={trackingPolicy.privacy.network_history_days} onChange={(event) => setTrackingPolicy((current) => ({ ...current, privacy: { ...current.privacy, network_history_days: Number(event.target.value) } }))} /></label>
+              <label className="tracking-number-row"><span>Identifier history retention (days)</span><input type="number" min="1" value={trackingPolicy.privacy.identifier_history_days} onChange={(event) => setTrackingPolicy((current) => ({ ...current, privacy: { ...current.privacy, identifier_history_days: Number(event.target.value) } }))} /></label>
+            </div>
+            {trackingErrors.retain_activity_days && <p className="validation-message">{trackingErrors.retain_activity_days}</p>}
+            {trackingErrors.network_history_days && <p className="validation-message">{trackingErrors.network_history_days}</p>}
+            {trackingErrors.identifier_history_days && <p className="validation-message">{trackingErrors.identifier_history_days}</p>}
+          </section>
+
+          <section className="tracking-policy-card tracking-alert-card">
+            <h2>Alert thresholds</h2>
+            <div className="tracking-telemetry-list">
+              <label className="check-field"><input type="checkbox" checked={trackingPolicy.alert_thresholds.never_used} onChange={(event) => setTrackingPolicy((current) => ({ ...current, alert_thresholds: { ...current.alert_thresholds, never_used: event.target.checked } }))} />Alert when an approved device is never used</label>
+            </div>
+            <div className="tracking-number-list">
+              <label className="tracking-number-row"><span>No activity after (days)</span><input type="number" min="1" value={trackingPolicy.alert_thresholds.no_activity_days} onChange={(event) => setTrackingPolicy((current) => ({ ...current, alert_thresholds: { ...current.alert_thresholds, no_activity_days: Number(event.target.value) } }))} /></label>
+              <label className="tracking-number-row"><span>Repeated authentication failures</span><input type="number" min="1" value={trackingPolicy.alert_thresholds.repeated_auth_failures} onChange={(event) => setTrackingPolicy((current) => ({ ...current, alert_thresholds: { ...current.alert_thresholds, repeated_auth_failures: Number(event.target.value) } }))} /></label>
+              <label className="tracking-number-row"><span>Unusual devices per user</span><input type="number" min="1" value={trackingPolicy.alert_thresholds.unusual_devices_per_user} onChange={(event) => setTrackingPolicy((current) => ({ ...current, alert_thresholds: { ...current.alert_thresholds, unusual_devices_per_user: Number(event.target.value) } }))} /></label>
+            </div>
+            {trackingErrors.no_activity_days && <p className="validation-message">{trackingErrors.no_activity_days}</p>}
+            {trackingErrors.repeated_auth_failures && <p className="validation-message">{trackingErrors.repeated_auth_failures}</p>}
+            {trackingErrors.unusual_devices_per_user && <p className="validation-message">{trackingErrors.unusual_devices_per_user}</p>}
+          </section>
+
+          <section className="tracking-reason-footer">
+            <label className="reason-field">Reason for changes<textarea value={trackingReason} onChange={(event) => { setTrackingReason(event.target.value); setTrackingErrors((current) => ({ ...current, reason: '' })) }} /></label>
+            <div className="policy-scope-note tracking-scope-box">Active scope: {tenantId} / {workspaceId}</div>
+            {trackingErrors.reason && <p className="validation-message">{trackingErrors.reason}</p>}
+            {trackingErrors.permission && <p className="validation-message">{trackingErrors.permission}</p>}
+          </section>
         </fieldset>
-        <div className="policy-scope-note">Active scope: {tenantId} / {workspaceId}</div>
       </section>}
     </>
   )

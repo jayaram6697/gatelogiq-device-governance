@@ -205,6 +205,7 @@ export function DashboardPage() {
           <div className="dashboard-column">
             {canManageDevices && <DashboardCard
               title="Needs your OK"
+              className="dashboard-approval-card"
               action={<Link className="dashboard-text-link" to="/approvals">See all</Link>}
             >
               {waitingDevices.length === 0 ? <p className="dashboard-empty-copy">Nothing is waiting for approval.</p> : (
@@ -224,7 +225,7 @@ export function DashboardPage() {
               )}
             </DashboardCard>}
 
-            <DashboardCard title="Device status">
+            <DashboardCard title="Device status" className="dashboard-status-card">
               <SegmentedSummary segments={statusSegments} label="Device status summary" />
               <p className="dashboard-status-note">Approval and compliance counts are separate.</p>
             </DashboardCard>
@@ -237,6 +238,7 @@ export function DashboardPage() {
           <div className="dashboard-column">
             <DashboardCard
               title="Latest alerts"
+              className="dashboard-alerts-card"
               action={<Link className="dashboard-text-link" to="/audit?tab=alerts">See all alerts</Link>}
             >
               {latestAlerts.length === 0 ? <p className="dashboard-empty-copy">No recent alerts.</p> : (
@@ -253,7 +255,7 @@ export function DashboardPage() {
               )}
             </DashboardCard>
 
-            <DashboardCard title="Connections">
+            <DashboardCard title="Connections" className="dashboard-connections-card">
               <ul className="dashboard-connection-list">
                 {mdmProviders.map((provider) => (
                   <li key={provider.id}>

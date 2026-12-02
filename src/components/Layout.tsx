@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   Activity,
+  AlertTriangle,
   AppWindow,
   Bell,
   Building2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
   FileBarChart,
   FileText,
@@ -288,13 +291,13 @@ export function Layout() {
         <div className="brand-row">
           <NavLink className="brand" to="/" onClick={closeMenu}>
             <span className="sidebar-brand-mark" aria-hidden="true"><ShieldCheck size={19} /></span>
-            <span>GateLogiq</span>
+            <span className="sidebar-brand-copy"><span>GateLogiq</span><small>Enterprise MDM</small></span>
           </NavLink>
-          <button className="icon-button close-menu" type="button" aria-label="Close menu" onClick={closeMenu}><X size={20} /></button>
+          <button className="icon-button close-menu sidebar-collapse" type="button" aria-label="Close menu" onClick={closeMenu}><ChevronLeft size={17} aria-hidden="true" /></button>
         </div>
         <nav className="sidebar-nav" aria-label="Main navigation">
           {visibleMenuGroups.map((group) => <section className="sidebar-nav-group" key={group.heading} aria-label={group.heading.toLowerCase()}>
-            <h2 className="sidebar-group-heading">{group.heading}</h2>
+            <h2 className="sidebar-group-heading"><span className="sidebar-group-dot" aria-hidden="true" />{group.heading}</h2>
             <div className="sidebar-group-items">
               {group.items.map((item) => {
                 const Icon = item.icon
@@ -308,12 +311,19 @@ export function Layout() {
                   title={item.label}
                   onClick={closeMenu}
                 >
-                  <Icon size={18} aria-hidden="true" /><span>{item.label}</span>
+                  <span className="nav-item-icon"><Icon size={16} aria-hidden="true" /></span>
+                  <span className="nav-item-label">{item.label}</span>
+                  {isActive && <ChevronRight className="nav-item-chevron" size={14} aria-hidden="true" />}
                 </Link>
               })}
             </div>
           </section>)}
         </nav>
+        <div className="sidebar-footer" aria-label="Policy engine status">
+          <span className="sidebar-footer-dot" aria-hidden="true" />
+          <span className="sidebar-footer-label">Policy engine synced</span>
+          <span className="sidebar-footer-live">LIVE</span>
+        </div>
       </aside>
 
       {menuOpen && <button className="sidebar-backdrop" type="button" aria-label="Close menu" onClick={closeMenu} />}
@@ -428,6 +438,8 @@ export function Layout() {
             </section>}
           </div>
 
+          <span className="topbar-divider" aria-hidden="true" />
+
           <div className="admin-menu-anchor">
             <button className="user-menu" type="button" aria-label="User menu" aria-expanded={adminMenuOpen} onClick={() => setAdminMenuOpen((open) => !open)}>
               <span className="avatar" aria-hidden="true">{user.name.charAt(0)}</span>
@@ -454,8 +466,8 @@ export function Layout() {
         </header>
 
         {securitySummary && !securityDismissed && <section className="security-banner" role="alert" aria-label="Security warning">
-          <span className="security-banner-icon" aria-hidden="true"><ShieldAlert size={17} /></span>
-          <strong>Security alert</strong>
+          <span className="security-banner-icon" aria-hidden="true">{location.pathname === '/devices' || (location.pathname === '/policies' && ['pwa', 'tracking'].includes(activeTabForPath(location.pathname, requestedMenuTab))) || (location.pathname === '/audit' && ['audit', 'alerts', 'reports'].includes(activeTabForPath(location.pathname, requestedMenuTab))) || (location.pathname === '/settings' && activeTabForPath(location.pathname, requestedMenuTab) === 'mdm') ? <AlertTriangle size={17} /> : <ShieldAlert size={17} />}</span>
+          <strong>{location.pathname === '/devices' || (location.pathname === '/policies' && ['compliance', 'pwa', 'tracking'].includes(activeTabForPath(location.pathname, requestedMenuTab))) || (location.pathname === '/audit' && ['audit', 'alerts', 'reports'].includes(activeTabForPath(location.pathname, requestedMenuTab))) || (location.pathname === '/settings' && activeTabForPath(location.pathname, requestedMenuTab) === 'mdm') ? 'Security alert:' : 'Security alert'}</strong>
           <span className="security-banner-message" title={securitySummary}>{securitySummary}</span>
           <Link to="/audit?tab=alerts" className="security-review-link">Review</Link>
           <button className="security-dismiss-button" type="button" aria-label="Dismiss security notice" onClick={() => setSecurityDismissed(true)}><X size={16} aria-hidden="true" /></button>

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Archive, Check, ClipboardCheck, Clock3, Eye, Info, LockKeyhole, MonitorSmartphone, Pause, Search, ShieldAlert, ShieldOff, SlidersHorizontal, Terminal, UserRound, X } from 'lucide-react'
+import { Archive, Check, Clock3, Download, Eye, Info, LockKeyhole, MonitorSmartphone, Pause, Search, ShieldAlert, ShieldOff, SlidersHorizontal, Terminal, UserRound, X } from 'lucide-react'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { Tabs } from '../components/Tabs'
@@ -130,6 +130,11 @@ export function DevicesPage() {
     : undefined
   const pendingApprovalCount = scoped.filter((device) => device.approval_state === 'pending').length
   const nonCompliantCount = scoped.filter((device) => device.compliance_state === 'noncompliant').length
+  const platformCounts: Record<Device['OS']['platform'], number> = {
+    iOS: scoped.filter((device) => device.OS.platform === 'iOS').length,
+    Android: scoped.filter((device) => device.OS.platform === 'Android').length,
+    Windows: scoped.filter((device) => device.OS.platform === 'Windows').length,
+  }
   const trendStartAgeDays = params.get('trendStartAgeDays')
   const trendBucketSizeDays = params.get('trendBucketSizeDays')
   const trendBucket = trendStartAgeDays !== null && trendBucketSizeDays !== null
@@ -351,55 +356,95 @@ export function DevicesPage() {
     return `/devices/${deviceId}?${params.toString()}`
   }
 
+  const pageHeader = (
+    <PageHeader
+      title="Devices"
+      subtitle={activeTab === 'inventory' ? 'See registered phones and laptops in one inventory' : undefined}
+      actionLabel={activeTab === 'activity' ? 'Refresh activity' : canManageDevices ? activeTab === 'inventory' ? 'Export selected' : 'New command' : undefined}
+      actionIcon={activeTab === 'inventory' ? <Download size={17} aria-hidden="true" /> : undefined}
+      actionDisabled={activeTab === 'inventory' ? (!selected.length || !exportAllowed) : activeTab === 'commands' && !canManageDevices}
+      actionTitle={activeTab === 'inventory' && !selected.length ? 'Select at least one device to enable export' : activeTab !== 'activity' && !canManageDevices ? 'Your role cannot do this' : undefined}
+      onAction={() => {
+        if (activeTab === 'inventory') setAction('Export selected')
+        else if (activeTab === 'activity') {
+          setActivityLoading(true)
+          window.setTimeout(() => setActivityLoading(false), 350)
+        }
+        else if (canManageDevices) setCommandRequestOpen(true)
+      }}
+    />
+  )
+  const pageTabs = (
+    <Tabs
+      tabs={[
+        { id: 'inventory', label: 'Inventory' },
+        { id: 'activity', label: 'Activity tracking' },
+        { id: 'commands', label: 'Remote commands' },
+      ]}
+      activeTab={activeTab}
+      onChange={setActiveTab}
+    />
+  )
+
   return (
-    <>
-      <PageHeader
-        title="Devices"
-        subtitle={activeTab === 'inventory' ? 'See registered phones and laptops in one inventory' : undefined}
-        actionLabel={activeTab === 'activity' ? 'Refresh activity' : canManageDevices ? activeTab === 'inventory' ? 'Export selected' : 'New command' : undefined}
-        actionDisabled={activeTab === 'inventory' ? (!selected.length || !exportAllowed) : activeTab === 'commands' && !canManageDevices}
-        actionTitle={activeTab === 'inventory' && !selected.length ? 'Select at least one device to enable export' : activeTab !== 'activity' && !canManageDevices ? 'Your role cannot do this' : undefined}
-        onAction={() => {
-          if (activeTab === 'inventory') setAction('Export selected')
-          else if (activeTab === 'activity') {
-            setActivityLoading(true)
-            window.setTimeout(() => setActivityLoading(false), 350)
-          }
-          else if (canManageDevices) setCommandRequestOpen(true)
-        }}
-      />
+    <div className={`devices-page${activeTab === 'inventory' ? ' devices-inventory-page' : ''}`}>
+      {activeTab === 'inventory'
+        ? <div className="device-inventory-header">{pageHeader}<div className="device-header-tabs">{pageTabs}</div></div>
+        : <>{pageHeader}{pageTabs}</>}
       {activeTab === 'inventory' && <section className="device-overview" aria-label="Device inventory summary">
-        <article className="device-overview-card">
-          <span className="device-overview-icon device-overview-total" aria-hidden="true"><MonitorSmartphone size={20} /></span>
-          <span className="device-overview-copy"><small>Devices in scope</small><strong>{scoped.length}</strong></span>
-          <span className="device-overview-hint">{queryWorkspace === 'all' ? 'All workspaces' : 'Current workspace'}</span>
-        </article>
-        <article className="device-overview-card">
-          <span className="device-overview-icon device-overview-pending" aria-hidden="true"><ClipboardCheck size={20} /></span>
-          <span className="device-overview-copy"><small>Pending approval</small><strong>{pendingApprovalCount}</strong></span>
-          <span className="device-overview-hint">Needs review</span>
-        </article>
-        <article className="device-overview-card">
-          <span className="device-overview-icon device-overview-risk" aria-hidden="true"><ShieldAlert size={20} /></span>
-          <span className="device-overview-copy"><small>Non-compliant</small><strong>{nonCompliantCount}</strong></span>
-          <span className="device-overview-hint">Requires attention</span>
-        </article>
+        <div className="device-overview-primary">
+          <div className="device-overview-eyebrow">
+            <span className="device-overview-label">Workspace posture</span>
+            {staleInventory && <span className="device-overview-warning"><ShieldAlert size={15} aria-hidden="true" />Partial inventory warning: some provider data is stale</span>}
+          </div>
+          <div className="device-overview-primary-count">
+            <strong>{scoped.length}</strong>
+            <span>Devices in scope across iOS, Android &amp; Windows</span>
+          </div>
+          <div
+            className="device-platform-distribution"
+            role="img"
+            aria-label={`Platforms in scope: iOS ${platformCounts.iOS}, Android ${platformCounts.Android}, Windows ${platformCounts.Windows}`}
+          >
+            {(['iOS', 'Android', 'Windows'] as const).map((platform) => (
+              <span
+                key={platform}
+                className={`device-platform-segment device-platform-segment-${platform.toLowerCase()}`}
+                title={`${platform}: ${platformCounts[platform]}`}
+                style={{ width: `${scoped.length ? (platformCounts[platform] / scoped.length) * 100 : 0}%` }}
+              />
+            ))}
+          </div>
+        </div>
+        <div className="device-overview-summary">
+          <article className="device-overview-card device-overview-pending">
+            <div className="device-overview-copy"><small>Pending approval</small><strong>{pendingApprovalCount}</strong></div>
+            <button type="button" className="device-overview-chip device-overview-review" onClick={() => setFilter('approval', 'pending')}>Review</button>
+          </article>
+          <article className="device-overview-card device-overview-risk">
+            <div className="device-overview-copy"><small>Non-compliant</small><strong>{nonCompliantCount}</strong></div>
+          </article>
+        </div>
       </section>}
-      <Tabs
-        tabs={[
-          { id: 'inventory', label: 'Inventory' },
-          { id: 'activity', label: 'Activity tracking' },
-          { id: 'commands', label: 'Remote commands' },
-        ]}
-        activeTab={activeTab}
-        onChange={setActiveTab}
-      />
       {activeTab === 'inventory' && <>
       <p className="device-inventory-explainer"><Info size={17} aria-hidden="true" /><span>See registered phones and laptops in one inventory, linked with the user and device IDs available in each record. This demo uses mock data; live device enrollment and automatic identity matching are not connected.</span></p>
       {queryWorkspace === 'all' && <p className="scope-note">Showing all workspaces in the active tenant. The selected tenant remains unchanged.</p>}
       {integrationUnavailable && <div className="error-state" role="alert">Provider integration unavailable. Inventory may be incomplete; check provider settings before taking action.</div>}
-      {staleInventory && <p className="scope-note device-stale-inventory-warning"><ShieldAlert size={17} aria-hidden="true" /><span>Partial inventory warning: some provider device data is stale.</span></p>}
       <div className="filter-toolbar">
+        <div className="device-platform-filters" role="group" aria-label="Filter by platform">
+          <button type="button" className={`device-platform-filter${filters.platform === 'all' ? ' active' : ''}`} aria-pressed={filters.platform === 'all'} onClick={() => setFilter('platform', 'all')}>All platforms</button>
+          {filterDefinitions.filter(({ key }) => key === 'platform').flatMap(({ options }) => options).map((platform) => (
+            <button
+              key={platform}
+              type="button"
+              className={`device-platform-filter${filters.platform === platform ? ' active' : ''}`}
+              aria-pressed={filters.platform === platform}
+              onClick={() => setFilter('platform', platform)}
+            >
+              {platform}
+            </button>
+          ))}
+        </div>
         <label className="device-search">
           <span className="sr-only">Search devices</span>
           <span className="device-search-field"><Search size={17} aria-hidden="true" /><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search devices" /></span>
@@ -410,6 +455,10 @@ export function DevicesPage() {
             <SlidersHorizontal size={17} aria-hidden="true" />More filters
           </button>
         </div>
+        <button type="button" className="device-reset-button" onClick={() => setFilters({
+          lifecycle: 'all', approval: 'all', compliance: 'all', platform: 'all', provider: 'all',
+          ownership: 'all', assigned: 'all', activity: 'all', applicationId: 'all', lastFrom: '', lastTo: '',
+        })}>Reset</button>
       </div>
       {moreFiltersOpen && <div className="filters-drawer-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setMoreFiltersOpen(false)}>
         <aside className="filters-drawer" id="device-more-filters" role="dialog" aria-modal="true" aria-labelledby="more-filters-title">
@@ -418,19 +467,23 @@ export function DevicesPage() {
             <button type="button" className="icon-button" aria-label="Close filters" onClick={() => setMoreFiltersOpen(false)}><X size={19} /></button>
           </div>
           <div className="filters-drawer-fields">
-            {filterDefinitions.filter(({ key }) => !primaryFilterKeys.includes(key)).map(renderFilter)}
+            {filterDefinitions.filter(({ key }) => !primaryFilterKeys.includes(key) && key !== 'platform').map(renderFilter)}
             <label><span>Last activity from</span><input type="date" value={filters.lastFrom} onChange={(event) => setFilter('lastFrom', event.target.value)} /></label>
             <label><span>Last activity to</span><input type="date" value={filters.lastTo} onChange={(event) => setFilter('lastTo', event.target.value)} /></label>
           </div>
           <div className="filters-drawer-actions">
-            <button type="button" className="secondary-button" onClick={() => setFilters({
-              lifecycle: 'all', approval: 'all', compliance: 'all', platform: 'all', provider: 'all',
-              ownership: 'all', assigned: 'all', activity: 'all', applicationId: 'all', lastFrom: '', lastTo: '',
-            })}>Clear filters</button>
             <button type="button" className="primary-button" onClick={() => setMoreFiltersOpen(false)}>Show {filtered.length} devices</button>
           </div>
         </aside>
       </div>}
+
+      <div className="device-list-header">
+        <label className="device-select-all">
+          <input type="checkbox" checked={selected.length === filtered.length && filtered.length > 0} onChange={toggleAll} aria-label="Select all filtered devices" />
+          <span>SELECT ALL VISIBLE ENDPOINTS</span>
+        </label>
+        <span className="device-result-count">Showing {filtered.length} of {scoped.length} devices</span>
+      </div>
 
       {selected.length > 0 && canManageDevices && <div className="bulk-bar">
         <strong>{selected.length} selected</strong>
@@ -443,10 +496,10 @@ export function DevicesPage() {
       </div>}
 
       {filtered.length === 0 ? <div className="content-card"><EmptyState title="No devices found" description="No devices match these filters. Change or clear the filters and try again." /></div> : (
-        <div className="table-card device-table-scroll" role="region" aria-label="Device inventory table. Scroll horizontally to view all columns." tabIndex={0}>
+        <div className="table-card device-table-scroll" role="region" aria-label="Device inventory table" tabIndex={0}>
           <table className="device-inventory-table">
             <thead><tr>
-              <th><input type="checkbox" checked={selected.length === filtered.length && filtered.length > 0} onChange={toggleAll} aria-label="Select all filtered devices" /></th>
+              <th><span className="sr-only">Selection</span></th>
               <th>Device name</th><th className="device-lifecycle-column">Lifecycle</th><th className="device-optional optional-platform">Platform / model</th><th className="device-optional optional-assigned">Assigned user</th><th className="device-optional optional-workspace">Workspace</th><th className="device-optional optional-ownership">Ownership</th><th>Approval</th><th>Compliance</th><th className="device-optional optional-mdm">MDM sync age</th><th className="device-optional optional-activity">Last PWA activity</th><th className="device-optional optional-ip">Last observed IP</th><th className="device-actions-column">Actions</th>
             </tr></thead>
             <tbody>{filtered.map((device) => {
@@ -479,7 +532,7 @@ export function DevicesPage() {
                       <PlatformIcon platform={device.OS.platform} />
                       <span className="device-name-copy">
                         <span className="device-name-heading"><span className="device-link">{device.name}</span><DeviceStatusBadge device={device} /></span>
-                        <small className="table-subtext">{device.device_id}</small>
+                        <small className="table-subtext">{device.device_id} · {device.OS.name} {device.OS.version}</small>
                       </span>
                     </span>
                     <button type="button" className="device-more-toggle" aria-expanded={expandedDeviceId === device.device_id} aria-controls={`more-${device.device_id}`} onClick={() => setExpandedDeviceId((current) => current === device.device_id ? null : device.device_id)}>{expandedDeviceId === device.device_id ? 'Hide details' : 'More details'}</button>
@@ -708,6 +761,6 @@ export function DevicesPage() {
       </>}
       {activeTab === 'activity' && <ActivityTrackingTab loading={activityLoading} />}
       {activeTab === 'commands' && <RemoteCommandsTab requestOpen={commandRequestOpen} onCloseRequest={() => setCommandRequestOpen(false)} />}
-    </>
+    </div>
   )
 }
