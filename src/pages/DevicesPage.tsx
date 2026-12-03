@@ -1,11 +1,11 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Archive, Check, Clock3, Download, Eye, Info, LockKeyhole, MonitorSmartphone, Pause, Search, ShieldAlert, ShieldOff, SlidersHorizontal, Terminal, UserRound, X } from 'lucide-react'
+import { Archive, Check, Clock3, Download, Eye, Info, LockKeyhole, MonitorSmartphone, Pause, Plus, Search, ShieldAlert, ShieldOff, SlidersHorizontal, Terminal, UserRound, X } from 'lucide-react'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { Tabs } from '../components/Tabs'
 import { activityEvents, appUsage, mdmProviders, users, workspaces } from '../data/mockData'
-import { deviceRecords, updateDeviceRecord, writeDeviceAudit } from '../data/deviceStore'
+import { addDeviceRecord, deviceRecords, updateDeviceRecord, writeDeviceAudit } from '../data/deviceStore'
 import { useAuth } from '../auth/authContext'
 import { canManageDestructiveDeviceActions } from '../auth/permissions'
 import type { Device } from '../types'
@@ -19,6 +19,26 @@ type DeviceActionDialog =
   | { type: 'denied'; action: DeviceActionName; deviceName: string }
   | { type: 'confirm'; action: Exclude<DeviceActionName, 'Command'>; deviceName: string; deviceIds: string[] }
 type DeviceStatusTone = 'approved' | 'pending' | 'revoked' | 'suspended' | 'neutral'
+type DeviceRegistrationDraft = {
+  name: string
+  platform: Device['OS']['platform'] | ''
+  osVersion: string
+  serial: string
+  assignedUserId: string
+  ownership: Exclude<Device['ownership'], 'unknown'>
+  reason: string
+}
+type DeviceRegistrationErrors = Partial<Record<keyof DeviceRegistrationDraft, string>>
+
+const emptyDeviceRegistration: DeviceRegistrationDraft = {
+  name: '',
+  platform: '',
+  osVersion: '',
+  serial: '',
+  assignedUserId: '',
+  ownership: 'company',
+  reason: '',
+}
 
 const actionPermissionVerbs: Record<DeviceActionName, string> = {
   Approve: 'approve',
@@ -79,7 +99,7 @@ function DeviceStatusBadge({ device }: { device: Device }) {
 }
 
 export function DevicesPage() {
-  const { tenantId, workspaceId } = useScope()
+  const { tenantId, workspaceId, tenantName, workspaceName } = useScope()
   const { user } = useAuth()
   const navigate = useNavigate()
   const canManageDevices = user?.role.permissions.includes('devices.manage') ?? false
@@ -97,12 +117,19 @@ export function DevicesPage() {
   const [reason, setReason] = useState('')
   const [confirmed, setConfirmed] = useState(false)
   const [, setRevision] = useState(0)
+  const [registrationOpen, setRegistrationOpen] = useState(false)
+  const [registration, setRegistration] = useState<DeviceRegistrationDraft>(emptyDeviceRegistration)
+  const [registrationErrors, setRegistrationErrors] = useState<DeviceRegistrationErrors>({})
+  const [registrationError, setRegistrationError] = useState('')
+  const [registrationNotice, setRegistrationNotice] = useState('')
   const [search, setSearch] = useState('')
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false)
   const [activeTab, setActiveTab] = useState('inventory')
   const [activityLoading, setActivityLoading] = useState(false)
   const [commandRequestOpen, setCommandRequestOpen] = useState(false)
   const sidePanelRef = useRef<HTMLElement | null>(null)
+  const registrationPanelRef = useRef<HTMLElement | null>(null)
+  const registrationTriggerRef = useRef<HTMLElement | null>(null)
   const panelReturnTargetRef = useRef<HTMLElement | null>(null)
   const [filters, setFilters] = useState({
     lifecycle: params.get('lifecycle') || 'all',
@@ -179,6 +206,59 @@ export function DevicesPage() {
   }
   const actionIsAllowed = (requestedAction: DeviceActionName) =>
     canManageDevices && (requestedAction !== 'Revoke' && requestedAction !== 'Retire' || canManageDestructiveActions)
+  const openRegistration = (trigger: HTMLElement) => {
+    if (!canManageDevices) return
+    registrationTriggerRef.current = trigger
+    setActiveDeviceId(null)
+    setRegistration(emptyDeviceRegistration)
+    setRegistrationErrors({})
+    setRegistrationError('')
+    setRegistrationNotice('')
+    setRegistrationOpen(true)
+  }
+  function updateRegistrationField<K extends keyof DeviceRegistrationDraft>(
+    field: K,
+    value: DeviceRegistrationDraft[K],
+  ) {
+    setRegistration((current) => ({ ...current, [field]: value }))
+    setRegistrationErrors((current) => ({ ...current, [field]: undefined }))
+    setRegistrationError('')
+  }
+  const submitRegistration = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const errors: DeviceRegistrationErrors = {}
+    if (!registration.name.trim()) errors.name = 'Enter a device name.'
+    if (!registration.platform) errors.platform = 'Choose a platform.'
+    if (!registration.osVersion.trim()) errors.osVersion = 'Enter an OS version.'
+    if (!registration.serial.trim()) errors.serial = 'Enter a serial number.'
+    if (!registration.reason.trim()) errors.reason = 'Enter a reason for registering this device.'
+    setRegistrationErrors(errors)
+    setRegistrationError('')
+    if (Object.keys(errors).length) {
+      document.getElementById(`device-registration-${Object.keys(errors)[0]}`)?.focus()
+      return
+    }
+    if (!registration.platform) return
+
+    try {
+      addDeviceRecord({
+        name: registration.name,
+        platform: registration.platform,
+        osVersion: registration.osVersion,
+        serial: registration.serial,
+        assignedUserId: registration.assignedUserId || null,
+        ownership: registration.ownership,
+        tenantId,
+        workspaceId,
+        reason: registration.reason,
+      })
+      setRevision((value) => value + 1)
+      setRegistrationOpen(false)
+      setRegistrationNotice('Device registered. Waiting for approval.')
+    } catch (error) {
+      setRegistrationError(error instanceof Error ? error.message : 'Could not register the device.')
+    }
+  }
   const requestDeviceAction = (requestedAction: Exclude<DeviceActionName, 'Command'>, deviceId: string, deviceName: string) => {
     if (!actionIsAllowed(requestedAction)) {
       setActionDialog({ type: 'denied', action: requestedAction, deviceName })
@@ -255,6 +335,51 @@ export function DevicesPage() {
     document.addEventListener('keydown', handlePanelKeyDown)
     return () => document.removeEventListener('keydown', handlePanelKeyDown)
   }, [activeDeviceId, action, actionDialog])
+
+  useEffect(() => {
+    if (registrationOpen) {
+      registrationPanelRef.current?.focus()
+      return
+    }
+    if (registrationTriggerRef.current?.isConnected) registrationTriggerRef.current.focus()
+  }, [registrationOpen])
+
+  useEffect(() => {
+    if (!registrationOpen) return
+
+    const handleRegistrationKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setRegistrationOpen(false)
+        return
+      }
+      if (event.key !== 'Tab') return
+
+      const panel = registrationPanelRef.current
+      if (!panel) return
+      const focusable = Array.from(panel.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)',
+      ))
+      if (focusable.length === 0) {
+        event.preventDefault()
+        panel.focus()
+        return
+      }
+
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+
+    document.addEventListener('keydown', handleRegistrationKeyDown)
+    return () => document.removeEventListener('keydown', handleRegistrationKeyDown)
+  }, [registrationOpen])
 
   const confirmAction = () => {
     if (!action || !reason.trim() || !confirmed || !canManageDevices) return
@@ -360,6 +485,11 @@ export function DevicesPage() {
     <PageHeader
       title="Devices"
       subtitle={activeTab === 'inventory' ? 'See registered phones and laptops in one inventory' : undefined}
+      extraActions={activeTab === 'inventory' && canManageDevices && (
+        <button className="primary-button" type="button" onClick={(event) => openRegistration(event.currentTarget)}>
+          <Plus size={17} aria-hidden="true" />Register device
+        </button>
+      )}
       actionLabel={activeTab === 'activity' ? 'Refresh activity' : canManageDevices ? activeTab === 'inventory' ? 'Export selected' : 'New command' : undefined}
       actionIcon={activeTab === 'inventory' ? <Download size={17} aria-hidden="true" /> : undefined}
       actionDisabled={activeTab === 'inventory' ? (!selected.length || !exportAllowed) : activeTab === 'commands' && !canManageDevices}
@@ -391,6 +521,7 @@ export function DevicesPage() {
       {activeTab === 'inventory'
         ? <div className="device-inventory-header">{pageHeader}<div className="device-header-tabs">{pageTabs}</div></div>
         : <>{pageHeader}{pageTabs}</>}
+      {registrationNotice && <p className="device-registration-success" role="status">{registrationNotice}</p>}
       {activeTab === 'inventory' && <section className="device-overview" aria-label="Device inventory summary">
         <div className="device-overview-primary">
           <div className="device-overview-eyebrow">
@@ -585,6 +716,142 @@ export function DevicesPage() {
           </table>
         </div>
       )}
+
+      {registrationOpen && <>
+        <div
+          className="device-panel-backdrop"
+          aria-hidden="true"
+          onMouseDown={(event) => event.currentTarget === event.target && setRegistrationOpen(false)}
+        />
+        <aside
+          ref={registrationPanelRef}
+          className="device-side-panel device-registration-panel"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="device-registration-title"
+          tabIndex={-1}
+        >
+          <header className="device-side-panel-header">
+            <div className="device-side-panel-heading">
+              <span>Manual enrollment</span>
+              <h2 id="device-registration-title">Register device</h2>
+            </div>
+            <button type="button" className="device-panel-close" aria-label="Close device registration" onClick={() => setRegistrationOpen(false)}>
+              <X size={18} aria-hidden="true" />
+            </button>
+          </header>
+          <form className="device-registration-form" noValidate onSubmit={submitRegistration}>
+            <p className="device-registration-scope">Active scope: {tenantName} · {workspaceName}</p>
+            <label className="device-registration-field" htmlFor="device-registration-name">
+              <span>Device name</span>
+              <input
+                id="device-registration-name"
+                value={registration.name}
+                onChange={(event) => updateRegistrationField('name', event.currentTarget.value)}
+                aria-invalid={Boolean(registrationErrors.name)}
+                aria-describedby={registrationErrors.name ? 'device-registration-name-error' : undefined}
+                required
+              />
+              {registrationErrors.name && <small id="device-registration-name-error" className="device-registration-field-error" role="alert">{registrationErrors.name}</small>}
+            </label>
+            <label className="device-registration-field" htmlFor="device-registration-platform">
+              <span>Platform</span>
+              <select
+                id="device-registration-platform"
+                value={registration.platform}
+                onChange={(event) => {
+                  const value = event.currentTarget.value
+                  if (value === '' || value === 'iOS' || value === 'Android' || value === 'Windows') {
+                    updateRegistrationField('platform', value)
+                  }
+                }}
+                aria-invalid={Boolean(registrationErrors.platform)}
+                aria-describedby={registrationErrors.platform ? 'device-registration-platform-error' : undefined}
+                required
+              >
+                <option value="">Choose a platform</option>
+                <option value="iOS">iOS</option>
+                <option value="Android">Android</option>
+                <option value="Windows">Windows</option>
+              </select>
+              {registrationErrors.platform && <small id="device-registration-platform-error" className="device-registration-field-error" role="alert">{registrationErrors.platform}</small>}
+            </label>
+            <label className="device-registration-field" htmlFor="device-registration-osVersion">
+              <span>OS version</span>
+              <input
+                id="device-registration-osVersion"
+                value={registration.osVersion}
+                onChange={(event) => updateRegistrationField('osVersion', event.currentTarget.value)}
+                aria-invalid={Boolean(registrationErrors.osVersion)}
+                aria-describedby={registrationErrors.osVersion ? 'device-registration-osVersion-error' : undefined}
+                required
+              />
+              {registrationErrors.osVersion && <small id="device-registration-osVersion-error" className="device-registration-field-error" role="alert">{registrationErrors.osVersion}</small>}
+            </label>
+            <label className="device-registration-field" htmlFor="device-registration-serial">
+              <span>Serial number</span>
+              <input
+                id="device-registration-serial"
+                autoComplete="off"
+                value={registration.serial}
+                onChange={(event) => updateRegistrationField('serial', event.currentTarget.value)}
+                aria-invalid={Boolean(registrationErrors.serial)}
+                aria-describedby={registrationErrors.serial ? 'device-registration-serial-error' : undefined}
+                required
+              />
+              {registrationErrors.serial && <small id="device-registration-serial-error" className="device-registration-field-error" role="alert">{registrationErrors.serial}</small>}
+            </label>
+            <label className="device-registration-field" htmlFor="device-registration-assignedUser">
+              <span>Assigned user</span>
+              <select
+                id="device-registration-assignedUser"
+                value={registration.assignedUserId}
+                onChange={(event) => updateRegistrationField('assignedUserId', event.currentTarget.value)}
+              >
+                <option value="">Unassigned</option>
+                {users.filter((person) => person.tenant_id === tenantId && person.status === 'active').map((person) => (
+                  <option key={person.id} value={person.id}>{person.name}</option>
+                ))}
+              </select>
+            </label>
+            <label className="device-registration-field" htmlFor="device-registration-ownership">
+              <span>Ownership</span>
+              <select
+                id="device-registration-ownership"
+                value={registration.ownership}
+                onChange={(event) => {
+                  const value = event.currentTarget.value
+                  if (value === 'company' || value === 'personal' || value === 'shared') {
+                    updateRegistrationField('ownership', value)
+                  }
+                }}
+              >
+                <option value="company">Corporate</option>
+                <option value="personal">BYOD</option>
+                <option value="shared">Shared</option>
+              </select>
+            </label>
+            <label className="device-registration-field" htmlFor="device-registration-reason">
+              <span>Reason</span>
+              <textarea
+                id="device-registration-reason"
+                value={registration.reason}
+                onChange={(event) => updateRegistrationField('reason', event.currentTarget.value)}
+                aria-invalid={Boolean(registrationErrors.reason)}
+                aria-describedby={registrationErrors.reason ? 'device-registration-reason-error' : undefined}
+                required
+              />
+              {registrationErrors.reason && <small id="device-registration-reason-error" className="device-registration-field-error" role="alert">{registrationErrors.reason}</small>}
+            </label>
+            {registrationError && <p className="device-registration-field-error" role="alert">{registrationError}</p>}
+            <p className="device-registration-demo-note">Demo only. Real enrollment needs the MDM connection.</p>
+            <div className="device-registration-actions">
+              <button type="button" onClick={() => setRegistrationOpen(false)}>Cancel</button>
+              <button className="primary-button" type="submit" disabled={!canManageDevices}>Save</button>
+            </div>
+          </form>
+        </aside>
+      </>}
 
       {activeDevice && <>
         <div className="device-panel-backdrop" aria-hidden="true" onMouseDown={() => setActiveDeviceId(null)} />

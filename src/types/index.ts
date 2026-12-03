@@ -348,6 +348,7 @@ export type AuditAction =
   | 'workspace.switch'
   | 'workspace.create'
   | 'device.view'
+  | 'device.register'
   | 'device.reveal_identifier'
   | 'device.approve'
   | 'device.reject'

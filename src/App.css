@@ -21911,3 +21911,165 @@ button {
     display: none;
   }
 }
+
+.devices-inventory-page .device-inventory-header .page-header-actions {
+  grid-column: 3;
+  grid-row: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.devices-inventory-page .device-inventory-header .page-header-actions > button {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid var(--brand);
+  border-radius: var(--radius-control);
+  padding: 0 16px;
+  color: var(--surface);
+  background: var(--brand);
+  box-shadow: none;
+  flex-direction: row-reverse;
+  white-space: nowrap;
+}
+
+.devices-inventory-page .device-inventory-header .page-header-actions > button:disabled {
+  border-color: var(--line);
+  color: var(--mute);
+  background: var(--page);
+  cursor: not-allowed;
+}
+
+.devices-inventory-page .device-inventory-header .page-header-actions > button:not(:disabled):hover {
+  border-color: var(--brand-dark);
+  background: var(--brand-dark);
+}
+
+.device-registration-panel {
+  grid-template-rows: auto 1fr;
+}
+
+.device-registration-form {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+}
+
+.device-registration-scope,
+.device-registration-demo-note,
+.device-registration-success {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.device-registration-scope {
+  color: var(--mute);
+}
+
+.device-registration-field {
+  display: grid;
+  gap: 6px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.device-registration-field input,
+.device-registration-field select,
+.device-registration-field textarea {
+  width: 100%;
+  min-height: 42px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 9px 11px;
+  color: var(--ink);
+  background: var(--surface);
+  font-size: 14px;
+}
+
+.device-registration-field textarea {
+  min-height: 78px;
+  resize: vertical;
+}
+
+.device-registration-field input[aria-invalid="true"],
+.device-registration-field select[aria-invalid="true"],
+.device-registration-field textarea[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.device-registration-field-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.device-registration-demo-note {
+  border-left: 3px solid var(--brand);
+  padding: 8px 10px;
+  color: var(--mute);
+  background: var(--brand-tint);
+}
+
+.device-registration-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.device-registration-actions button {
+  min-height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0 14px;
+  color: var(--ink);
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.device-registration-actions .primary-button {
+  border-color: var(--brand);
+  color: var(--surface);
+  background: var(--brand);
+}
+
+.device-registration-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.device-registration-success {
+  border: 1px solid var(--success-soft);
+  border-radius: 8px;
+  padding: 10px 12px;
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+@media (max-width: 900px) {
+  .devices-inventory-page .device-inventory-header .page-header-actions {
+    grid-column: 2;
+    grid-row: 2;
+  }
+}
+
+@media (max-width: 520px) {
+  .devices-inventory-page .device-inventory-header .page-header-actions {
+    grid-column: 1;
+    grid-row: 3;
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+  .devices-inventory-page .device-inventory-header .page-header-actions > button {
+    flex: 1 1 150px;
+  }
+}

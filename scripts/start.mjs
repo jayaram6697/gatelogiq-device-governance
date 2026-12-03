@@ -9,6 +9,7 @@ import path from 'node:path'
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const installHashPath = path.join(projectRoot, 'node_modules', '.install-hash')
 const packageLockPath = path.join(projectRoot, 'package-lock.json')
+const packageJsonPath = path.join(process.cwd(), 'package.json')
 
 class StartupError extends Error {
   constructor(message, fix) {
@@ -94,7 +95,16 @@ async function installIfNeeded() {
 
   if (!hasNodeModules || installedHash !== packageLockHash) {
     console.log('Installing project dependencies...')
-    await runNpm(['install'])
+    if (await fileExists(packageLockPath)) {
+      try {
+        await runNpm(['ci'])
+      } catch {
+        console.log('npm ci failed; falling back to npm install.')
+        await runNpm(['install'])
+      }
+    } else {
+      await runNpm(['install'])
+    }
     await writeFile(installHashPath, `${await getPackageLockHash()}\n`, 'utf8')
   }
 }
@@ -174,6 +184,13 @@ function startDevServer() {
 }
 
 async function main() {
+  if (!(await fileExists(packageJsonPath))) {
+    throw new StartupError(
+      'package.json was not found in the current folder.',
+      'Change to the gatelogiq-device-governance folder, then run npm start again.',
+    )
+  }
+
   if (!nodeVersionIsSupported(process.versions.node)) {
     throw new StartupError(
       `Node.js ${process.versions.node} is not supported by this project.`,
