@@ -4,10 +4,15 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "start": "node scripts/start.mjs",
+    "predev": "node -e \"if (!require('node:fs').existsSync('node_modules')) { console.error('Run npm install first'); process.exit(1) }\"",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview"
+  },
+  "engines": {
+    "node": "^20.19.0 || ^22.13.0 || >=24"
   },
   "dependencies": {
     "lucide-react": "^1.82.0",

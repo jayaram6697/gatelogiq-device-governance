@@ -122,4 +122,9 @@ self.addEventListener('fetch', (event) => {
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), serviceWorkerPlugin()],
+  server: {
+    host: true,
+    port: 5173,
+    strictPort: false,
+  },
 })
