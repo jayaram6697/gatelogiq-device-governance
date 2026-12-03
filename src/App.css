@@ -22073,3 +22073,441 @@ button {
     flex: 1 1 150px;
   }
 }
+
+/* Scoped responsive layout overrides.
+   These rules are intentionally appended after legacy page styles. */
+@media (max-width: 900px) {
+  html,
+  body,
+  #root,
+  .app-shell,
+  .main-area {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  html,
+  body,
+  #root {
+    min-width: 0;
+    overflow-x: clip;
+  }
+
+  .app-shell {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .app-shell > .main-area {
+    grid-column: 1;
+  }
+
+  .main-area,
+  .main-area:has(.content) {
+    margin-left: 0 !important;
+  }
+
+  .sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(280px, calc(100vw - 48px));
+    height: 100dvh;
+    max-width: calc(100vw - 48px);
+    transform: translateX(-105%);
+    transition: transform var(--transition-normal);
+  }
+
+  .sidebar.open {
+    transform: translateX(0);
+  }
+
+  .sidebar-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 29;
+    width: 100%;
+    height: 100dvh;
+    border: 0;
+    background: rgba(15, 23, 42, 0.36);
+  }
+
+  .sidebar .close-menu,
+  .topbar .menu-button {
+    display: inline-grid;
+  }
+
+  .topbar {
+    position: sticky !important;
+    top: 0 !important;
+    left: 0;
+    width: calc(100% - 16px) !important;
+    min-height: 56px !important;
+    height: 56px !important;
+    margin: 8px !important;
+    box-sizing: border-box;
+    padding: 6px 8px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    z-index: 40;
+  }
+
+  .topbar .menu-button,
+  .topbar .mobile-search-toggle,
+  .topbar .alert-button,
+  .topbar .scope-control-button,
+  .topbar .admin-menu-anchor > .user-menu {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .topbar .menu-button {
+    flex: 0 0 44px;
+  }
+
+  .topbar .global-search-wrap {
+    min-width: 44px;
+  }
+
+  .topbar .environment-indicator {
+    min-height: 44px;
+  }
+
+  .topbar .scope-controls {
+    margin-left: 0;
+  }
+
+  .topbar .scope-control-button {
+    justify-content: center;
+  }
+
+  .topbar .admin-menu-anchor,
+  .topbar .admin-menu-anchor > .user-menu {
+    flex: 0 0 44px;
+  }
+
+  .topbar .admin-menu-anchor > .user-menu {
+    justify-content: center;
+  }
+
+  .topbar .admin-menu-anchor > .user-menu .avatar {
+    width: 36px;
+    height: 36px;
+  }
+
+  .topbar-divider,
+  .topbar .user-copy,
+  .topbar .user-menu > svg,
+  .topbar .scope-label-full,
+  .topbar .environment-label-full {
+    display: none;
+  }
+
+  .security-banner {
+    width: auto;
+    min-height: 44px;
+    margin: 12px 12px 0;
+    box-sizing: border-box;
+    z-index: 25;
+  }
+
+  .content,
+  .content.dashboard-content {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    padding: 12px 12px calc(96px + env(safe-area-inset-bottom));
+  }
+
+  .page-header,
+  .devices-inventory-page .device-inventory-header {
+    width: 100%;
+    min-height: 0;
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .page-header h1,
+  .audit-ledger-page .audit-ledger-hero-copy h1,
+  .alert-triage-page .alert-triage-hero-copy h1,
+  .pwa-access-page .pwa-access-hero-copy h2,
+  .tracking-policy-page .tracking-hero-copy h2,
+  .reports-console-page .reports-console-title-row h1,
+  .content:has(.mdm-page-header) .mdm-hero-title-row h1 {
+    margin: 0;
+    font-size: 28px !important;
+    line-height: 1.15;
+  }
+
+  .page-header .page-subtitle,
+  .audit-ledger-page .audit-ledger-hero-copy p,
+  .alert-triage-page .alert-triage-hero-copy p,
+  .pwa-access-page .pwa-access-hero-copy p,
+  .tracking-policy-page .tracking-hero-copy p,
+  .reports-console-page .reports-console-hero-copy p,
+  .content:has(.mdm-page-header) .mdm-hero-copy > p {
+    font-size: 14px !important;
+    line-height: 1.45;
+  }
+
+  .page-header-actions,
+  .devices-inventory-page .device-inventory-header .page-header-actions {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .page-header-actions > *,
+  .devices-inventory-page .device-inventory-header .page-header-actions > * {
+    min-height: 44px;
+  }
+
+  .audit-ledger-page .audit-ledger-hero,
+  .alert-triage-page .alert-triage-hero,
+  .pwa-access-page .pwa-access-hero,
+  .tracking-policy-page .tracking-policy-hero,
+  .reports-console-page .reports-console-hero,
+  .content:has(.mdm-page-header) .mdm-page-header,
+  .devices-inventory-page .device-overview {
+    box-sizing: border-box;
+    min-width: 0;
+    padding: 16px;
+  }
+
+  .pwa-access-page .pwa-access-hero-copy h2,
+  .tracking-policy-page .tracking-hero-copy h2 {
+    font-size: 26px !important;
+  }
+
+  .audit-ledger-page .audit-ledger-hero-copy p,
+  .alert-triage-page .alert-triage-hero-copy p,
+  .pwa-access-page .pwa-access-hero-copy p,
+  .tracking-policy-page .tracking-hero-copy p,
+  .reports-console-page .reports-console-hero-copy p,
+  .content:has(.mdm-page-header) .mdm-hero-copy > p {
+    font-size: 14px !important;
+  }
+
+  .pwa-access-page .pwa-access-condition-chip,
+  .pwa-access-page .pwa-policy-status,
+  .tracking-policy-page .tracking-configure-chip,
+  .pwa-access-page .pwa-access-hero-chips > *,
+  .tracking-policy-page .tracking-hero-chips > * {
+    max-width: 100%;
+    min-height: 44px;
+    flex-wrap: wrap;
+  }
+
+  .dashboard-grid,
+  .metric-grid,
+  .dashboard-page-grid,
+  .audit-ledger-page .audit-panel,
+  .alert-triage-page .alert-triage-layout,
+  .pwa-access-page .pwa-access-layout,
+  .tracking-policy-page .tracking-layout,
+  .reports-console-page .reports-console-layout,
+  .approval-page .approval-layout,
+  .devices-inventory-page .device-overview-summary,
+  .devices-inventory-page .device-inventory-layout,
+  .settings-layout,
+  .settings-grid,
+  .policy-grid,
+  .form-grid,
+  .two-column-grid,
+  .three-column-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .stat-grid,
+  .dashboard-stats,
+  .metric-grid.compact,
+  .audit-ledger-page .audit-ledger-metrics,
+  .alert-triage-page .alert-triage-metrics,
+  .pwa-access-page .pwa-access-metrics,
+  .tracking-policy-page .tracking-hero-metrics,
+  .devices-inventory-page .device-overview-summary,
+  .devices-inventory-page .device-overview-primary {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  .form-row,
+  .field-row,
+  .settings-row,
+  .dialog-grid,
+  .panel-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    min-height: 44px;
+    height: auto;
+    font-size: 16px !important;
+  }
+
+  button,
+  a.button,
+  .primary-button,
+  .secondary-button,
+  .danger-button,
+  .status-badge {
+    min-height: 44px;
+  }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 20px;
+    height: 20px;
+  }
+
+  .table-card,
+  .table-scroll,
+  .audit-table-wrap,
+  .reports-table-wrap,
+  .devices-table-wrap,
+  .devices-inventory-page .table-card,
+  .audit-ledger-page .table-card,
+  .reports-console-page .table-card {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .table-card table,
+  .table-scroll table,
+  .audit-table-wrap table,
+  .reports-table-wrap table,
+  .devices-table-wrap table {
+    min-width: 720px;
+  }
+
+  .approval-page .approval-queue-items,
+  .approval-page .approval-identifiers,
+  .approval-page .approval-evidence,
+  .approval-page .approval-device-evidence {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .approval-page .approval-queue-items {
+    display: grid !important;
+    grid-auto-flow: row !important;
+    grid-auto-columns: minmax(0, 1fr) !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    overflow-x: hidden;
+    overflow-y: visible;
+  }
+
+  .approval-page .approval-item {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .approval-action-bar {
+    left: 0 !important;
+    right: 0 !important;
+    width: 100%;
+  }
+
+  .modal,
+  .dialog,
+  .side-panel,
+  .drawer,
+  .admin-menu-panel,
+  .notification-panel,
+  .global-search-results {
+    width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px);
+    box-sizing: border-box;
+  }
+
+  .modal,
+  .dialog,
+  .side-panel,
+  .drawer {
+    left: 12px;
+    right: 12px;
+  }
+
+  .modal-actions,
+  .dialog-actions,
+  .sticky-action-bar,
+  .approval-action-bar {
+    width: 100%;
+    box-sizing: border-box;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+@media (max-width: 768px) {
+  .stat-grid,
+  .dashboard-stats,
+  .metric-grid.compact,
+  .audit-ledger-page .audit-ledger-metrics,
+  .alert-triage-page .alert-triage-metrics,
+  .pwa-access-page .pwa-access-metrics,
+  .tracking-policy-page .tracking-hero-metrics,
+  .devices-inventory-page .device-overview-summary,
+  .devices-inventory-page .device-overview-primary {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  .topbar {
+    justify-content: space-between;
+  }
+}
+
+@media (max-width: 520px) {
+  .stat-grid,
+  .dashboard-stats,
+  .metric-grid.compact,
+  .audit-ledger-page .audit-ledger-metrics,
+  .alert-triage-page .alert-triage-metrics,
+  .pwa-access-page .pwa-access-metrics,
+  .tracking-policy-page .tracking-hero-metrics {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .topbar .environment-indicator {
+    max-width: 58px;
+  }
+
+  .topbar .scope-control-button {
+    width: 44px;
+  }
+
+  .page-header-actions > *,
+  .devices-inventory-page .device-inventory-header .page-header-actions > *,
+  .pwa-access-page .pwa-action-row > *,
+  .tracking-policy-page .tracking-action-row > * {
+    width: 100%;
+  }
+
+  .security-banner {
+    min-height: 52px;
+  }
+}
+
+@media (max-width: 900px) and (prefers-reduced-motion: reduce) {
+  .sidebar,
+  .sidebar-backdrop,
+  .topbar,
+  .modal,
+  .dialog,
+  .drawer {
+    transition: none;
+  }
+}
+
+@media (min-width: 1921px) {
+  .content,
+  .main-area > .content,
+  .main-area > .dashboard-content {
+    max-width: 1600px;
+  }
+}
