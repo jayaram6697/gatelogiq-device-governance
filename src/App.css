@@ -22511,3 +22511,278 @@ button {
     max-width: 1600px;
   }
 }
+
+@media (max-width: 760px) {
+  .devices-inventory-page .device-inventory-header {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-flow: row;
+    grid-auto-rows: auto;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .devices-inventory-page .device-inventory-header > .page-header,
+  .devices-inventory-page .device-inventory-header > .page-header > div:first-child {
+    display: contents;
+  }
+
+  .devices-inventory-page .device-inventory-header > .page-header h1 {
+    grid-column: 1;
+    grid-row: 1;
+    font-size: 28px !important;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+
+  .devices-inventory-page .device-inventory-header > .page-header .page-subtitle {
+    grid-column: 1;
+    grid-row: 2;
+    margin: 0;
+    color: var(--ink);
+    font-size: 14px !important;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  .devices-inventory-page .device-header-tabs {
+    position: relative;
+    grid-column: 1;
+    grid-row: 3;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: 2px;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    scroll-snap-type: x mandatory;
+  }
+
+  .devices-inventory-page .device-header-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .devices-inventory-page .device-header-tabs::after {
+    position: absolute;
+    z-index: 1;
+    top: 0;
+    right: 0;
+    bottom: 2px;
+    width: 24px;
+    background: linear-gradient(90deg, transparent, var(--brand-tint));
+    content: "";
+    pointer-events: none;
+  }
+
+  .devices-inventory-page .device-header-tabs .tabs {
+    width: max-content;
+    max-width: none;
+    padding-right: 24px;
+  }
+
+  .devices-inventory-page .device-header-tabs .tab {
+    flex: 0 0 auto;
+    scroll-snap-align: start;
+  }
+
+  .devices-inventory-page .device-inventory-header > .page-header > .page-header-actions {
+    grid-column: 1;
+    grid-row: 4;
+    display: flex;
+    flex-wrap: nowrap;
+    justify-content: stretch;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .devices-inventory-page .device-inventory-header .page-header-actions > button {
+    width: calc(50% - 4px);
+    min-width: 0;
+    height: 44px;
+    min-height: 44px;
+    flex: 1 1 0;
+    justify-content: center;
+    padding: 0 8px;
+    white-space: nowrap;
+  }
+
+  .devices-inventory-page .device-inventory-header .page-header-actions > button > svg {
+    flex: 0 0 auto;
+  }
+
+  .app-shell:has(.security-banner) .security-banner {
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    align-items: center;
+    gap: 8px 10px;
+    margin: 12px;
+    overflow: visible;
+    padding: 12px;
+    font-size: 14px;
+  }
+
+  .app-shell:has(.security-banner) .security-banner-icon {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: center;
+  }
+
+  .app-shell:has(.security-banner) .security-banner > strong {
+    display: block;
+    grid-column: 2;
+    grid-row: 1;
+    align-self: center;
+    color: var(--ink);
+    font-size: 14px;
+    white-space: normal;
+  }
+
+  .app-shell:has(.security-banner) .security-banner-message {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    min-width: 0;
+    overflow: visible;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+    line-height: 1.5;
+    text-overflow: clip;
+    white-space: normal;
+  }
+
+  .app-shell:has(.security-banner) .security-review-link {
+    grid-column: 1;
+    grid-row: 3;
+    justify-self: start;
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    margin: 0;
+  }
+
+  .app-shell:has(.security-banner) .security-dismiss-button {
+    grid-column: 2;
+    grid-row: 3;
+    justify-self: end;
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+
+  body .app-shell .content .muted-copy,
+  body .app-shell .content .form-helper,
+  body .app-shell .content .field-helper,
+  body .app-shell .content .helper-text,
+  body .app-shell .content .table-subtext,
+  body .app-shell .content .scope-context,
+  body .app-shell .content .device-registration-scope,
+  body .app-shell .content .device-registration-demo-note,
+  body .app-shell .content .approval-page-header p,
+  body .app-shell .content .page-header .page-subtitle,
+  body .app-shell .content .dashboard-title-row p:not(.dashboard-purpose),
+  body .app-shell .content .dashboard-title-row .dashboard-purpose,
+  body .app-shell:has(.compliance-layout) .compliance-page-header .page-subtitle,
+  body .app-shell:has(.pwa-access-page) .content > .page-header .page-subtitle,
+  body .app-shell:has(.tracking-policy-page) .content > .page-header .page-subtitle,
+  body .app-shell:has(.devices-inventory-page) .device-inventory-header .page-subtitle {
+    color: var(--ink);
+  }
+
+  .alert-triage-hero-copy p,
+  .audit-ledger-page .audit-ledger-hero-copy p,
+  .pwa-access-page .pwa-access-hero-copy p,
+  .tracking-policy-page .tracking-hero-copy p,
+  .reports-console-page .reports-console-hero-copy p,
+  .content:has(.mdm-page-header) .mdm-hero-copy > p,
+  .audit-ledger-hero-copy > div > span,
+  .alert-triage-hero-copy > span,
+  .pwa-access-page .pwa-access-condition-chip,
+  .tracking-policy-page .tracking-configure-chip,
+  .tracking-policy-page .tracking-scope-chip {
+    color: var(--surface);
+  }
+
+  .audit-ledger-page .audit-ledger-hero-copy > div > span,
+  .alert-triage-page .alert-triage-hero-copy > span,
+  .pwa-access-page .pwa-access-condition-chip,
+  .tracking-policy-page .tracking-configure-chip,
+  .tracking-policy-page .tracking-scope-chip,
+  .content:has(.mdm-page-header) .mdm-integration-count {
+    background: var(--brand-dark);
+  }
+
+  .audit-ledger-page .audit-ledger-hero-copy > div > span,
+  .alert-triage-page .alert-triage-hero-copy > span,
+  .pwa-access-page .pwa-access-condition-chip,
+  .pwa-access-page .pwa-policy-status,
+  .tracking-policy-page .tracking-configure-chip,
+  .tracking-policy-page .tracking-scope-chip,
+  .reports-console-page .reports-console-count,
+  .content:has(.mdm-page-header) .mdm-integration-count,
+  .content:has(.mdm-page-header) .mdm-active-scope,
+  .devices-inventory-page .device-overview-label,
+  .devices-inventory-page .device-overview-warning {
+    font-size: 12px !important;
+  }
+
+  .devices-inventory-page .device-overview-summary,
+  .dashboard-priority-grid,
+  .stat-grid,
+  .dashboard-stats,
+  .metric-grid.compact,
+  .audit-ledger-page .audit-ledger-metrics,
+  .alert-triage-page .alert-triage-metrics,
+  .pwa-access-page .pwa-access-metrics,
+  .tracking-policy-page .tracking-hero-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  .devices-inventory-page .device-overview-card {
+    gap: 8px;
+    padding: 12px;
+  }
+
+  .devices-inventory-page .device-overview-copy small {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .devices-inventory-page .device-overview-warning,
+  .audit-ledger-page .audit-ledger-hero-copy > div > span,
+  .alert-triage-page .alert-triage-hero-copy > span,
+  .tracking-policy-page .tracking-scope-chip,
+  .pwa-access-page .pwa-access-condition-chip,
+  .pwa-access-page .pwa-policy-status,
+  .content:has(.mdm-page-header) .mdm-active-scope,
+  .audit-ledger-page .audit-ledger-info {
+    max-width: 100%;
+    min-width: 0;
+    height: auto;
+    flex-wrap: wrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.35;
+  }
+}
+
+@media (max-width: 360px) {
+  .devices-inventory-page .device-inventory-header > .page-header > .page-header-actions {
+    flex-wrap: wrap;
+  }
+
+  .devices-inventory-page .device-inventory-header > .page-header > .page-header-actions > button {
+    width: 100%;
+    flex-basis: 100%;
+  }
+}
+
+@media (width: 360px) {
+  .devices-inventory-page .device-inventory-header > .page-header > .page-header-actions {
+    flex-wrap: nowrap;
+  }
+
+  .devices-inventory-page .device-inventory-header > .page-header > .page-header-actions > button {
+    width: calc(50% - 4px);
+    flex-basis: 0;
+  }
+}
