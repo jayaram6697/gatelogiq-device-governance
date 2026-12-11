@@ -8,10 +8,12 @@ import { activityEvents, appUsage, mdmProviders, users, workspaces } from '../da
 import { addDeviceRecord, deviceRecords, updateDeviceRecord, writeDeviceAudit } from '../data/deviceStore'
 import { useAuth } from '../auth/authContext'
 import { canManageDestructiveDeviceActions } from '../auth/permissions'
-import type { Device } from '../types'
+import type { Device, Identifier } from '../types'
 import { PlatformIcon, StateBadge } from './mdmShared'
 import { formatAdminTime, PAGE_REFERENCE_TIME, scopedDevices, useScope } from './mdmUtils'
 import { ActivityTrackingTab, RemoteCommandsTab } from './DeviceOperationsTabs'
+import { getDevices, type ApiDevice } from '../api/devices'
+import { ApiError } from '../api/client'
 
 type DeviceAction = 'Approve' | 'Reject' | 'Suspend' | 'Revoke' | 'Retire' | 'Export selected'
 type DeviceActionName = Exclude<DeviceAction, 'Export selected'> | 'Command'
@@ -98,9 +100,112 @@ function DeviceStatusBadge({ device }: { device: Device }) {
   return <span className={`device-row-status device-row-status-${status.tone}${quarantinedClass}${lifecycleDuplicateClass}`}>{status.label}</span>
 }
 
+const useMockData = (import.meta.env.VITE_USE_MOCK_DATA ?? 'true').toLowerCase() !== 'false'
+
+function normalizeApiEnum(value: string, allowed: readonly string[], fallback: string) {
+  const normalized = value.trim().toLowerCase()
+  return allowed.includes(normalized) ? normalized : fallback
+}
+
+function mapApiDevice(device: ApiDevice, tenantId: string): Device {
+  const lifecycleState = normalizeApiEnum(
+    device.lifecycleState,
+    ['active', 'pending', 'suspended', 'retired', 'quarantined', 'lost', 'stolen'],
+    'pending',
+  ) as Device['lifecycle_state']
+  const approvalState = normalizeApiEnum(
+    device.approvalState,
+    ['approved', 'pending', 'rejected', 'revoked'],
+    'pending',
+  ) as Device['approval_state']
+  const complianceState = normalizeApiEnum(
+    device.complianceState,
+    ['compliant', 'warning', 'noncompliant', 'unknown'],
+    'unknown',
+  ) as Device['compliance_state']
+  const platform = normalizeApiEnum(device.platform, ['ios', 'android', 'windows'], 'unknown')
+  const apiPlatform = platform === 'ios' ? 'iOS' : platform === 'android' ? 'Android' : platform === 'windows' ? 'Windows' : null
+  const osName = [device.manufacturer, device.model].filter(Boolean).join(' ').trim() || 'Not available'
+  const os = {
+    platform: (apiPlatform ?? 'Windows') as Device['OS']['platform'],
+    name: osName,
+    version: 'Not available',
+    build: 'Not available',
+  }
+  const signalMap = new Map(device.lastUsedSignals.map((signal) => [signal.type, signal]))
+  const createSignal = (type: string) => {
+    const signal = signalMap.get(type)
+    return {
+      source: signal?.source?.trim() || 'Not available',
+      observed_at: signal?.observedAt ?? null,
+      freshness: normalizeApiEnum(signal?.freshness ?? 'unknown', ['fresh', 'stale', 'unknown'], 'unknown') as 'fresh' | 'stale' | 'unknown',
+      last_used_at: signal?.lastUsedAt ?? null,
+    }
+  }
+  const mdmSignal = createSignal('MdmLastSeen')
+  if (!signalMap.has('MdmLastSeen') && device.lastMdmSyncAt) {
+    mdmSignal.observed_at = device.lastMdmSyncAt
+    mdmSignal.last_used_at = device.lastMdmSyncAt
+  }
+  const identifiers = device.identifiers.map((identifier) => {
+    const knownTypes = ['serial', 'imei', 'mac', 'udid', 'imei2', 'hardware_id'] as const
+    const type = normalizeApiEnum(identifier.type, knownTypes, 'hardware_id') as Identifier['type']
+    return {
+      id: identifier.id,
+      type,
+      value: identifier.maskedValue || 'Not available',
+      source: identifier.source || 'Not available',
+      first_seen: identifier.firstSeenAt,
+      last_seen: identifier.lastSeenAt,
+      current: identifier.isCurrent,
+      confidence: normalizeApiEnum(identifier.confidence, ['high', 'medium', 'low'], 'low') as Device['identifiers'][number]['confidence'],
+    }
+  })
+  const serial = identifiers.find((identifier) => identifier.type === 'serial')?.value ?? 'Not available'
+  const imei = identifiers.find((identifier) => identifier.type === 'imei')?.value ?? 'Not available'
+  const macs = identifiers.filter((identifier) => identifier.type === 'mac').map((identifier) => identifier.value)
+
+  return {
+    device_id: device.id,
+    id: device.id,
+    name: device.name || 'Not available',
+    provider: device.provider || 'Not available',
+    provider_device_id: device.providerDeviceId || 'Not available',
+    tenant_id: tenantId,
+    workspace_id: device.workspaceId || 'Not available',
+    serial,
+    imei,
+    MACs: macs,
+    mac_addresses: identifiers.filter((identifier) => identifier.type === 'mac'),
+    OS: os,
+    os,
+    enrollment_mode: 'unknown',
+    ownership: 'unknown',
+    assigned_user: null,
+    assigned_user_id: null,
+    lifecycle_state: lifecycleState,
+    approval_state: approvalState,
+    compliance_state: complianceState,
+    activity_class: 'Unknown',
+    identifiers,
+    last_used_mdm: mdmSignal,
+    last_used_azure_ad: createSignal('EntraLastSignIn'),
+    last_used_app_usage: createSignal('AppUsageLastSeen'),
+    last_used_network: createSignal('NetworkLastSeen'),
+    last_used_vpn: createSignal('VpnLastSeen'),
+    last_used_wifi: createSignal('WifiLastSeen'),
+    last_used_email: createSignal('EmailLastUsed'),
+    last_used_manual: createSignal('ManualLastUsed'),
+    last_used_signals: {},
+    tags: [],
+    updated_at: device.lastMdmSyncAt ?? 'Not available',
+    created_at: 'Not available',
+  }
+}
+
 export function DevicesPage() {
   const { tenantId, workspaceId, tenantName, workspaceName } = useScope()
-  const { user } = useAuth()
+  const { user, accessToken } = useAuth()
   const navigate = useNavigate()
   const canManageDevices = user?.role.permissions.includes('devices.manage') ?? false
   const canManageDestructiveActions = canManageDestructiveDeviceActions(user)
@@ -122,6 +227,9 @@ export function DevicesPage() {
   const [registrationErrors, setRegistrationErrors] = useState<DeviceRegistrationErrors>({})
   const [registrationError, setRegistrationError] = useState('')
   const [registrationNotice, setRegistrationNotice] = useState('')
+  const [apiDevices, setApiDevices] = useState<Device[]>([])
+  const [apiLoading, setApiLoading] = useState(!useMockData)
+  const [apiError, setApiError] = useState<{ status?: number; message: string } | null>(null)
   const [search, setSearch] = useState('')
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false)
   const [activeTab, setActiveTab] = useState('inventory')
@@ -145,9 +253,44 @@ export function DevicesPage() {
     lastTo: '',
   })
 
-  const scoped = queryWorkspace === 'all'
-    ? deviceRecords.filter((device) => device.tenant_id === tenantId)
-    : scopedDevices(deviceRecords, tenantId, effectiveWorkspace)
+  useEffect(() => {
+    if (useMockData) return
+
+    let cancelled = false
+    getDevices({ page: 1, pageSize: 100, sortBy: 'name' })
+      .then((page) => {
+        if (cancelled) return
+        setApiDevices(page.items.map((device) => mapApiDevice(device, tenantId)))
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return
+        if (error instanceof ApiError && error.status === 401) {
+          navigate('/login', { replace: true })
+          return
+        }
+        if (error instanceof ApiError && error.status === 403) {
+          setApiError({ status: 403, message: 'Your role does not have permission to view devices.' })
+          return
+        }
+        setApiError({
+          status: error instanceof ApiError ? error.status : undefined,
+          message: error instanceof Error ? error.message : 'Could not load devices.',
+        })
+      })
+      .finally(() => {
+        if (!cancelled) setApiLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [accessToken, navigate, tenantId])
+
+  const scoped = useMockData
+    ? (queryWorkspace === 'all'
+      ? deviceRecords.filter((device) => device.tenant_id === tenantId)
+      : scopedDevices(deviceRecords, tenantId, effectiveWorkspace))
+    : apiDevices
   const activeDevice = activeDeviceId ? scoped.find((device) => device.device_id === activeDeviceId) ?? null : null
   const activeDeviceSupportsRemoteCommands = Boolean(
     activeDevice && mdmProviders.find((provider) => provider.name === activeDevice.provider)?.capabilities.remote_commands,
@@ -451,7 +594,7 @@ export function DevicesPage() {
     { key: 'approval', label: 'Approval', options: ['approved', 'pending', 'rejected', 'revoked'] },
     { key: 'compliance', label: 'Compliance', options: ['compliant', 'warning', 'noncompliant', 'unknown'] },
     { key: 'platform', label: 'Platform', options: ['iOS', 'Android', 'Windows'] },
-    { key: 'provider', label: 'Provider', options: [...new Set(deviceRecords.map((device) => device.provider))] },
+    { key: 'provider', label: 'Provider', options: [...new Set(scoped.map((device) => device.provider))] },
     { key: 'ownership', label: 'Ownership', options: ['company', 'personal', 'shared', 'unknown'] },
     { key: 'assigned', label: 'Assigned user', options: users.map((person) => person.id) },
     { key: 'activity', label: 'Activity class', options: ['Active Today', 'Recently Active', 'Inactive', 'Dormant', 'Never Used', 'Unknown'] },
@@ -485,14 +628,16 @@ export function DevicesPage() {
     <PageHeader
       title="Devices"
       subtitle={activeTab === 'inventory' ? 'See registered phones and laptops in one inventory' : undefined}
-      extraActions={activeTab === 'inventory' && canManageDevices && (
+      extraActions={useMockData && activeTab === 'inventory' && canManageDevices && (
         <button className="primary-button" type="button" onClick={(event) => openRegistration(event.currentTarget)}>
           <Plus size={17} aria-hidden="true" />Register device
         </button>
       )}
-      actionLabel={activeTab === 'activity' ? 'Refresh activity' : canManageDevices ? activeTab === 'inventory' ? 'Export selected' : 'New command' : undefined}
-      actionIcon={activeTab === 'inventory' ? <Download size={17} aria-hidden="true" /> : undefined}
-      actionDisabled={activeTab === 'inventory' ? (!selected.length || !exportAllowed) : activeTab === 'commands' && !canManageDevices}
+      actionLabel={useMockData
+        ? (activeTab === 'activity' ? 'Refresh activity' : canManageDevices ? activeTab === 'inventory' ? 'Export selected' : 'New command' : undefined)
+        : undefined}
+      actionIcon={useMockData && activeTab === 'inventory' ? <Download size={17} aria-hidden="true" /> : undefined}
+      actionDisabled={useMockData && (activeTab === 'inventory' ? (!selected.length || !exportAllowed) : activeTab === 'commands' && !canManageDevices)}
       actionTitle={activeTab === 'inventory' && !selected.length ? 'Select at least one device to enable export' : activeTab !== 'activity' && !canManageDevices ? 'Your role cannot do this' : undefined}
       onAction={() => {
         if (activeTab === 'inventory') setAction('Export selected')
@@ -506,11 +651,13 @@ export function DevicesPage() {
   )
   const pageTabs = (
     <Tabs
-      tabs={[
-        { id: 'inventory', label: 'Inventory' },
-        { id: 'activity', label: 'Activity tracking' },
-        { id: 'commands', label: 'Remote commands' },
-      ]}
+      tabs={useMockData
+        ? [
+          { id: 'inventory', label: 'Inventory' },
+          { id: 'activity', label: 'Activity tracking' },
+          { id: 'commands', label: 'Remote commands' },
+        ]
+        : [{ id: 'inventory', label: 'Inventory' }]}
       activeTab={activeTab}
       onChange={setActiveTab}
     />
@@ -522,6 +669,11 @@ export function DevicesPage() {
         ? <div className="device-inventory-header">{pageHeader}<div className="device-header-tabs">{pageTabs}</div></div>
         : <>{pageHeader}{pageTabs}</>}
       {registrationNotice && <p className="device-registration-success" role="status">{registrationNotice}</p>}
+      {!useMockData && apiLoading && <div className="content-card" role="status" aria-live="polite"><p>Loading devices…</p></div>}
+      {!useMockData && apiError && <div className="content-card error-state" role={apiError.status === 403 ? 'alert' : 'alert'}>
+        <strong>{apiError.status === 403 ? 'Insufficient permission' : 'Could not load devices'}</strong>
+        <p>{apiError.message}</p>
+      </div>}
       {activeTab === 'inventory' && <section className="device-overview" aria-label="Device inventory summary">
         <div className="device-overview-primary">
           <div className="device-overview-eyebrow">
@@ -616,7 +768,7 @@ export function DevicesPage() {
         <span className="device-result-count">Showing {filtered.length} of {scoped.length} devices</span>
       </div>
 
-      {selected.length > 0 && canManageDevices && <div className="bulk-bar">
+      {useMockData && selected.length > 0 && canManageDevices && <div className="bulk-bar">
         <strong>{selected.length} selected</strong>
         <button type="button" disabled={!canManageDevices} title={!canManageDevices ? 'Your role cannot do this' : undefined} onClick={() => setAction('Suspend')}>Suspend</button>
         {canManageDestructiveActions && <>
@@ -626,7 +778,7 @@ export function DevicesPage() {
         <button type="button" disabled={!exportAllowed} title={!exportAllowed ? 'Your role cannot do this' : undefined} onClick={() => setAction('Export selected')}>Export selected</button>
       </div>}
 
-      {filtered.length === 0 ? <div className="content-card"><EmptyState title="No devices found" description="No devices match these filters. Change or clear the filters and try again." /></div> : (
+      {!useMockData && apiLoading ? null : !useMockData && apiError ? null : filtered.length === 0 ? <div className="content-card"><EmptyState title="No devices found" description={useMockData ? 'No devices match these filters. Change or clear the filters and try again.' : 'No devices are available in the active tenant and workspace scope.'} /></div> : (
         <div className="table-card device-table-scroll" role="region" aria-label="Device inventory table" tabIndex={0}>
           <table className="device-inventory-table">
             <thead><tr>
@@ -689,7 +841,7 @@ export function DevicesPage() {
                         <Eye className="device-action-icon" aria-hidden="true" />
                         Details
                       </button>
-                      {device.approval_state === 'pending' && (
+                      {useMockData && device.approval_state === 'pending' && (
                         <button className={`device-action-button device-action-approve${actionIsAllowed('Approve') ? '' : ' device-action-locked'}`} type="button" title={actionIsAllowed('Approve') ? 'Approve this device' : 'Your role cannot do this'} onClick={() => requestDeviceAction('Approve', device.device_id, device.name)}>
                           <Check className="device-action-icon" aria-hidden="true" />
                           Approve
@@ -707,7 +859,7 @@ export function DevicesPage() {
                     <div><strong>MDM sync age</strong><span>{syncAge} · {device.last_used_mdm.source} · {device.last_used_mdm.freshness}</span></div>
                     <div><strong>Last PWA activity</strong><span>{formatAdminTime(device.last_used_app_usage.last_used_at)} · {device.last_used_app_usage.source} · {device.last_used_app_usage.freshness}</span></div>
                     <div><strong>Last observed IP</strong><span>Not available</span></div>
-                    <Link to={detailPath(device.device_id)}>Open device details</Link>
+                    {useMockData && <Link to={detailPath(device.device_id)}>Open device details</Link>}
                   </div></td>
                 </tr>}
                 </Fragment>
@@ -896,7 +1048,7 @@ export function DevicesPage() {
             </div>
           </section>
 
-          <div className="device-panel-actions">
+          {useMockData && <div className="device-panel-actions">
             {(activeDevice.approval_state === 'pending' || activeDeviceSupportsRemoteCommands) && <section className="device-panel-action-group">
               <h3>Safe</h3>
               {activeDevice.approval_state === 'pending' && <>
@@ -952,7 +1104,7 @@ export function DevicesPage() {
                 <p>{panelActionDescriptions.retire}</p>
               </div>}
             </section>
-          </div>
+          </div>}
         </aside>
       </>}
 
@@ -1026,8 +1178,8 @@ export function DevicesPage() {
         </div>
       </div>}
       </>}
-      {activeTab === 'activity' && <ActivityTrackingTab loading={activityLoading} />}
-      {activeTab === 'commands' && <RemoteCommandsTab requestOpen={commandRequestOpen} onCloseRequest={() => setCommandRequestOpen(false)} />}
+      {useMockData && activeTab === 'activity' && <ActivityTrackingTab loading={activityLoading} />}
+      {useMockData && activeTab === 'commands' && <RemoteCommandsTab requestOpen={commandRequestOpen} onCloseRequest={() => setCommandRequestOpen(false)} />}
     </div>
   )
 }
